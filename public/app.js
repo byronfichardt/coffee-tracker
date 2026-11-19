@@ -532,7 +532,7 @@ function recipeCell(label, value, unit) {
 function brewSheet(coffee, brews, existing) {
   const last = brews[0]; // newest first
   const start = existing || {
-    dose: last?.dose ?? null, grind: last?.grind ?? '', time: last?.time ?? null, yield: last?.yield ?? null,
+    dose: last?.dose ?? null, grind: last?.grind ?? '', time: null, yield: last?.yield ?? null,
     rating: null, note: '', brewedAt: new Date().toISOString(),
   };
   let rating = start.rating;
