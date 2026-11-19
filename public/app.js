@@ -559,11 +559,13 @@ function brewSheet(coffee, brews, existing) {
 
   const dose = number(start.dose, { required: true, placeholder: '18' });
   const grind = h('input', { type: 'text', inputmode: 'decimal', required: true, autocomplete: 'off', placeholder: '12', value: start.grind });
-  const time = number(start.time, { required: true, placeholder: '28' });
+  const stopwatch = makeStopwatch(start.time);
   const yieldOut = number(start.yield, { placeholder: '36' });
   const note = h('textarea', { rows: '2', placeholder: 'Optional', value: start.note || '' });
   const when = h('input', { type: 'datetime-local', required: true, value: toLocalInput(start.brewedAt) });
   const ratingError = h('p', { class: 'field-error', hidden: true }, 'Pick a rating from 1 to 10.');
+  const timeError = h('p', { class: 'field-error', hidden: true }, 'Time the extraction first.');
+  stopwatch.onChange(() => { timeError.hidden = true; });
 
   const ratingButtons = Array.from({ length: 10 }, (_, i) => i + 1).map((value) =>
     h('button', {
@@ -579,6 +581,11 @@ function brewSheet(coffee, brews, existing) {
     class: 'sheet-body',
     onsubmit: async (event) => {
       event.preventDefault();
+      if (!stopwatch.seconds()) {
+        timeError.hidden = false;
+        timeError.scrollIntoView({ block: 'center' });
+        return;
+      }
       if (!rating) {
         ratingError.hidden = false;
         ratingError.scrollIntoView({ block: 'center' });
@@ -589,7 +596,7 @@ function brewSheet(coffee, brews, existing) {
         coffeeId: coffee.id,
         dose: parseNumber(dose.value),
         grind: grind.value.trim(),
-        time: parseNumber(time.value),
+        time: stopwatch.seconds(),
         yield: parseNumber(yieldOut.value),
         rating,
         note: note.value.trim(),
@@ -604,8 +611,12 @@ function brewSheet(coffee, brews, existing) {
     h('div', { class: 'grid' },
       field('Beans in (g)', stepper(dose, 0.5)),
       field('Grind size', stepper(grind, 1, { text: true })),
-      field('Extraction time (s)', stepper(time, 1)),
       field('Yield out (g)', stepper(yieldOut, 1), { hint: 'Optional' }),
+      h('div', { class: 'field wide' },
+        h('span', { class: 'field-label' }, 'Extraction time'),
+        stopwatch.el,
+        timeError,
+      ),
     ),
     h('div', { class: 'field wide' },
       h('span', { class: 'field-label', id: 'rating-label' }, 'How was it?'),
@@ -632,7 +643,51 @@ function brewSheet(coffee, brews, existing) {
         },
       }, icon('trash', 18), 'Delete'),
     ),
-  )).then(() => changed);
+  )).then(() => { stopwatch.stop(); return changed; });
+}
+
+/** Stopwatch for timing an extraction. seconds() is null until some time has been recorded. */
+function makeStopwatch(initialSeconds) {
+  let elapsed = Number.isFinite(initialSeconds) ? initialSeconds * 1000 : 0;
+  let startedAt = null;
+  let tick = null;
+  let listener = () => {};
+
+  const readout = h('output', { class: 'stopwatch-time', 'aria-live': 'off' });
+  const toggle = h('button', { class: 'btn primary', type: 'button' });
+  const reset = h('button', { class: 'btn', type: 'button', onclick: () => { stop(); elapsed = 0; render(); listener(); } }, 'Reset');
+
+  const total = () => elapsed + (startedAt === null ? 0 : performance.now() - startedAt);
+  const render = () => {
+    readout.textContent = (total() / 1000).toFixed(1);
+    toggle.textContent = startedAt !== null ? 'Stop' : elapsed > 0 ? 'Resume' : 'Start';
+    reset.disabled = startedAt === null && elapsed === 0;
+  };
+  function stop() {
+    if (startedAt === null) return;
+    elapsed = total();
+    startedAt = null;
+    clearInterval(tick);
+    render();
+  }
+  toggle.addEventListener('click', () => {
+    if (startedAt !== null) return stop();
+    startedAt = performance.now();
+    tick = setInterval(render, 100);
+    render();
+    listener();
+  });
+  render();
+
+  return {
+    el: h('div', { class: 'stopwatch' }, h('span', { class: 'stopwatch-value' }, readout, h('small', null, 's')), toggle, reset),
+    stop,
+    onChange: (fn) => { listener = fn; },
+    seconds: () => {
+      const value = Math.round(total() / 100) / 10;
+      return value > 0 ? value : null;
+    },
+  };
 }
 
 async function editView(id) {

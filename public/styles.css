@@ -320,6 +320,12 @@ input[type="number"]::-webkit-inner-spin-button { display: none; }
 .stepper button { flex: none; width: 42px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); }
 .stepper button:active { background: var(--sunken); color: var(--ink); }
 
+.stopwatch { display: flex; align-items: center; gap: 10px; }
+.stopwatch-value { flex: 1; font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stopwatch-value small { margin-left: 4px; font-size: 1rem; color: var(--muted); font-weight: 600; }
+.stopwatch .btn { min-width: 84px; }
+.stopwatch .btn:disabled { opacity: 0.4; }
+
 .rates { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
 .rate {
   height: 46px;
