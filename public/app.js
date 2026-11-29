@@ -1,8 +1,9 @@
 import { h, icon } from './dom.js';
 import * as db from './db.js';
 import { fileToJpeg, makeThumb } from './images.js';
+import { suggestNext } from './suggest.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const PASSWORD_KEY = 'coffee-tracker:app-password';
 const CONFIG_KEY = 'coffee-tracker:server-config';
 
@@ -442,6 +443,7 @@ async function coffeeView(id) {
   if (!coffee) return notFound();
   brews.sort((a, b) => (a.brewedAt < b.brewedAt ? 1 : -1));
   const best = bestBrew(brews);
+  const next = suggestNext(brews);
 
   const facts = [
     ['Origin', [coffee.origin, coffee.region].filter(Boolean).join(', ')],
@@ -469,7 +471,8 @@ async function coffeeView(id) {
       }, photoList.map((side) => h('img', { src: photos[side], alt: '' })))
     : null;
 
-  const openBrew = (brew) => brewSheet(coffee, brews, brew).then((changed) => changed && render({ keepScroll: true }));
+  const openBrew = (brew, preset) =>
+    brewSheet(coffee, brews, brew, preset).then((changed) => changed && render({ keepScroll: true }));
 
   return h('div', { class: 'view has-fab' },
     header('', {
@@ -501,6 +504,20 @@ async function coffeeView(id) {
       ),
     ),
 
+    next && h('section', { class: 'card next' },
+      h('p', { class: 'next-label' }, 'Try next'),
+      h('h3', { class: 'next-headline' }, next.headline),
+      h('div', { class: 'recipe' },
+        recipeCell('Dose', num(next.recipe.dose), 'g', next.changed === 'dose'),
+        recipeCell('Grind', next.recipe.grind, '', next.changed === 'grind'),
+        recipeCell('Yield', next.recipe.yield ? num(next.recipe.yield) : '–', next.recipe.yield ? 'g' : '', next.changed === 'yield'),
+      ),
+      h('p', { class: 'next-reason' }, next.reason),
+      h('button', { class: 'btn', type: 'button', onclick: () => openBrew(null, next.recipe) },
+        next.changed ? 'Brew this' : 'Brew it again'),
+    ),
+    brews.length === 1 && h('p', { class: 'muted small' }, 'Log one more brew and a suggestion for the next one will show up here.'),
+
     h('div', { class: 'section-head' },
       h('h3', null, 'Brews'),
       brews.length > 0 && h('span', { class: 'muted small' }, `${brews.length} logged`)),
@@ -521,16 +538,16 @@ async function coffeeView(id) {
   );
 }
 
-function recipeCell(label, value, unit) {
-  return h('div', { class: 'recipe-cell' },
+function recipeCell(label, value, unit, changed = false) {
+  return h('div', { class: `recipe-cell${changed ? ' changed' : ''}` },
     h('span', { class: 'recipe-value' }, value, unit && h('small', null, unit)),
     h('span', { class: 'recipe-label' }, label),
   );
 }
 
 /** Add or edit a brew. Resolves true when something was saved or deleted. */
-function brewSheet(coffee, brews, existing) {
-  const last = brews[0]; // newest first
+function brewSheet(coffee, brews, existing, preset) {
+  const last = preset || brews[0]; // a suggested recipe, or the newest brew
   const start = existing || {
     dose: last?.dose ?? null, grind: last?.grind ?? '', time: null, yield: last?.yield ?? null,
     rating: null, note: '', brewedAt: new Date().toISOString(),
@@ -564,7 +581,7 @@ function brewSheet(coffee, brews, existing) {
   const note = h('textarea', { rows: '2', placeholder: 'Optional', value: start.note || '' });
   const when = h('input', { type: 'datetime-local', required: true, value: toLocalInput(start.brewedAt) });
   const ratingError = h('p', { class: 'field-error', hidden: true }, 'Pick a rating from 1 to 10.');
-  const timeError = h('p', { class: 'field-error', hidden: true }, 'Time the extraction first.');
+  const timeError = h('p', { class: 'field-error', hidden: true }, 'Time the extraction, or type in how many seconds it took.');
   stopwatch.onChange(() => { timeError.hidden = true; });
 
   const ratingButtons = Array.from({ length: 10 }, (_, i) => i + 1).map((value) =>
@@ -607,7 +624,7 @@ function brewSheet(coffee, brews, existing) {
     },
   },
     h('p', { class: 'muted small sheet-sub' }, coffee.name,
-      !existing && last ? ' · starting from your last brew' : ''),
+      !existing && preset ? ' · the suggested recipe' : !existing && last ? ' · starting from your last brew' : ''),
     h('div', { class: 'grid' },
       field('Beans in (g)', stepper(dose, 0.5)),
       field('Grind size', stepper(grind, 1, { text: true })),
@@ -615,6 +632,7 @@ function brewSheet(coffee, brews, existing) {
       h('div', { class: 'field wide' },
         h('span', { class: 'field-label' }, 'Extraction time'),
         stopwatch.el,
+        h('span', { class: 'field-hint' }, 'Forgot to time it? Tap the number and type the seconds.'),
         timeError,
       ),
     ),
@@ -646,22 +664,33 @@ function brewSheet(coffee, brews, existing) {
   )).then(() => { stopwatch.stop(); return changed; });
 }
 
-/** Stopwatch for timing an extraction. seconds() is null until some time has been recorded. */
+/**
+ * Stopwatch for timing an extraction. The value is also a text box, so a time
+ * can be typed in or corrected by hand. seconds() is null until there is a time.
+ */
 function makeStopwatch(initialSeconds) {
   let elapsed = Number.isFinite(initialSeconds) ? initialSeconds * 1000 : 0;
   let startedAt = null;
   let tick = null;
   let listener = () => {};
 
-  const readout = h('output', { class: 'stopwatch-time', 'aria-live': 'off' });
+  const readout = h('input', {
+    class: 'stopwatch-time', type: 'text', inputmode: 'decimal', autocomplete: 'off',
+    placeholder: '0.0', 'aria-label': 'Extraction time in seconds',
+  });
   const toggle = h('button', { class: 'btn primary', type: 'button' });
   const reset = h('button', { class: 'btn', type: 'button', onclick: () => { stop(); elapsed = 0; render(); listener(); } }, 'Reset');
 
   const total = () => elapsed + (startedAt === null ? 0 : performance.now() - startedAt);
-  const render = () => {
-    readout.textContent = (total() / 1000).toFixed(1);
+  const buttons = () => {
     toggle.textContent = startedAt !== null ? 'Stop' : elapsed > 0 ? 'Resume' : 'Start';
     reset.disabled = startedAt === null && elapsed === 0;
+  };
+  const render = () => {
+    // Empty at zero, so the first tap can type a time without clearing anything.
+    readout.value = startedAt === null && elapsed === 0 ? '' : (total() / 1000).toFixed(1);
+    readout.readOnly = startedAt !== null;
+    buttons();
   };
   function stop() {
     if (startedAt === null) return;
@@ -677,6 +706,15 @@ function makeStopwatch(initialSeconds) {
     render();
     listener();
   });
+  // Typing sets the time. The text is left alone while it is being typed and tidied on blur.
+  readout.addEventListener('input', () => {
+    const typed = parseNumber(readout.value);
+    elapsed = typed !== null && typed > 0 ? typed * 1000 : 0;
+    buttons();
+    listener();
+  });
+  readout.addEventListener('focus', () => { if (startedAt === null) readout.select(); });
+  readout.addEventListener('blur', () => { if (startedAt === null) render(); });
   render();
 
   return {

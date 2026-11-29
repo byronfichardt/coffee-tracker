@@ -1,6 +1,6 @@
 // Keeps the app shell available offline. Data never goes through here: it
 // lives in IndexedDB, and /api calls always go straight to the network.
-const CACHE = 'coffee-tracker-shell-v1';
+const CACHE = 'coffee-tracker-shell-v2';
 const SHELL = [
   '/',
   '/styles.css',
@@ -8,6 +8,7 @@ const SHELL = [
   '/dom.js',
   '/db.js',
   '/images.js',
+  '/suggest.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
