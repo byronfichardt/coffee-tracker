@@ -215,6 +215,15 @@ code { font-size: 0.9em; background: var(--sunken); padding: 1px 5px; border-rad
 .recipe-value small { font: 500 0.8rem var(--sans); color: var(--muted); margin-left: 2px; }
 .recipe-label { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; }
 
+.recipe-cell.changed .recipe-value { color: var(--accent); }
+
+.next { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.next-label { color: var(--accent); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.next-headline { font: 600 1.3rem/1.25 var(--serif); margin-top: -6px; }
+.next .recipe { grid-template-columns: repeat(3, 1fr); margin-top: 0; }
+.next-reason { color: var(--muted); font-size: 0.95rem; }
+.next .btn { flex: none; }
+
 .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; }
 .section-head h3 { font: 600 1.25rem var(--serif); }
 
@@ -321,9 +330,11 @@ input[type="number"]::-webkit-inner-spin-button { display: none; }
 .stepper button:active { background: var(--sunken); color: var(--ink); }
 
 .stopwatch { display: flex; align-items: center; gap: 10px; }
-.stopwatch-value { flex: 1; font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stopwatch-value small { margin-left: 4px; font-size: 1rem; color: var(--muted); font-weight: 600; }
-.stopwatch .btn { min-width: 84px; }
+.stopwatch-value { flex: none; display: flex; align-items: baseline; gap: 6px; }
+.stopwatch-value small { font-size: 1rem; color: var(--muted); font-weight: 600; }
+.stopwatch-time { width: 112px; height: 56px; padding: 0 10px; font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stopwatch-time:read-only { border-color: transparent; background: transparent; }
+.stopwatch .btn { min-width: 0; padding: 0 10px; }
 .stopwatch .btn:disabled { opacity: 0.4; }
 
 .rates { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }

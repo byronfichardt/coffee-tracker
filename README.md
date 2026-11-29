@@ -10,6 +10,12 @@ dialling in espresso with them.
 - **Log brews** for each coffee: beans in, grind size, extraction time, optional
   yield, a 1 to 10 rating and an optional note. A new brew starts from the
   settings of your last one, and the best-rated recipe stays pinned at the top.
+  The extraction time has a stopwatch, and the number can also be typed in or
+  corrected by hand.
+- **Get a suggestion for the next brew.** From the second brew on, each coffee
+  shows a "Try next" recipe that changes one thing (grind first, then yield) in
+  the direction your ratings point, with the reason. It is worked out on the
+  phone from your own brews; see `public/suggest.js` for the rules.
 - **Your data stays on your phone.** Coffees, brews and photos live in the
   browser's storage (IndexedDB). There are no accounts and no database. Settings
   has an export/import backup.
