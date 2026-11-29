@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestNext, TASTES, tastesOf, tasteHint } from '../public/suggest.js';
+import { suggestNext, TASTES, tastesOf, tasteHint, grinderOf } from '../public/suggest.js';
 
 let day = 0;
 /** brew(grind, time, rating, overrides) - logged one day after the previous one. */
@@ -46,23 +46,38 @@ test('uses the average for a grind setting, not one lucky shot', () => {
   assert.equal(s.recipe.grind, '10');
 });
 
-test('learns which way the grinder numbers run from the shot times', () => {
-  // On this grinder a higher number is finer: 6 ran slower than 5.
-  const s = suggestNext([brew(5, 20, 5), brew(6, 27, 8)]);
-  assert.equal(s.recipe.grind, '7');
-  assert.match(s.headline, /finer: 6 → 7/);
+test('takes the grinder direction from the settings, never from the shot times', () => {
+  // 6 ran slower than 5, which looks like "higher is finer". The setting still decides.
+  const brews = () => [brew(5, 20, 5), brew(6, 27, 8)];
+  assert.match(suggestNext(brews()).headline, /coarser: 6 → 7/);
+  assert.match(suggestNext(brews(), { higherIsCoarser: true }).headline, /coarser: 6 → 7/);
+  assert.match(suggestNext(brews(), { higherIsCoarser: false }).headline, /finer: 6 → 7/);
 });
 
-test('steps in the smallest increment the grinder has been set to', () => {
-  const s = suggestNext([brew('2.5', 22, 5), brew('2', 27, 7)]);
-  assert.equal(s.recipe.grind, '1.5');
+test('steps by the grinder step from the settings, whatever decimals were logged', () => {
+  const half = suggestNext([brew('2.5', 22, 5), brew('2', 27, 7)], { step: 0.5 });
+  assert.equal(half.recipe.grind, '1.5');
+
+  // A whole-number grinder with one decimal entry in the log still gets whole numbers.
+  const whole = suggestNext([brew('15.1', 22, 5), brew('15', 27, 7)]);
+  assert.equal(whole.recipe.grind, '14');
+  assert.match(whole.headline, /finer: 15 → 14/);
+
+  const bitter = suggestNext([brew(15, 27, 6), brew(15, 28, 7, { tastes: ['bitter'] })]);
+  assert.match(bitter.headline, /coarser: 15 → 16/);
+});
+
+test('grinder settings fall back to higher is coarser and steps of 1', () => {
+  assert.deepEqual(grinderOf(), { higherIsCoarser: true, step: 1 });
+  assert.deepEqual(grinderOf({ step: 0.3, higherIsCoarser: 'no' }), { higherIsCoarser: true, step: 1 });
+  assert.deepEqual(grinderOf({ step: 0.1, higherIsCoarser: false }), { higherIsCoarser: false, step: 0.1 });
 });
 
 test('with one grind setting, a fast or slow shot decides the direction', () => {
   const fast = suggestNext([brew(12, 17, 5), brew(12, 18, 6)]);
   assert.equal(fast.recipe.grind, '11');
   assert.match(fast.reason, /fast for espresso/);
-  assert.match(fast.reason, /assumes lower numbers are finer/);
+  assert.doesNotMatch(fast.reason, /assumes/);
 
   const slow = suggestNext([brew(12, 41, 5), brew(12, 40, 6)]);
   assert.equal(slow.recipe.grind, '13');
@@ -127,7 +142,6 @@ test('with one grind setting, a sour or bitter best shot decides the direction',
   assert.equal(sour.changed, 'grind');
   assert.equal(sour.recipe.grind, '11');
   assert.match(sour.reason, /tasted sour, which usually means it is under-extracted/);
-  assert.match(sour.reason, /assumes lower numbers are finer/);
 
   const bitter = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['bitter'] })]);
   assert.equal(bitter.recipe.grind, '13');

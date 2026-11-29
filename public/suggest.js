@@ -93,30 +93,21 @@ function groupByGrind(brews) {
   }));
 }
 
-/** The coarsest step that every grind value used so far is a multiple of. */
-function resolution(values) {
-  const steps = [1, 0.5, 0.25, 0.1, 0.05];
-  return steps.find((step) => values.every((v) => Math.abs(v / step - Math.round(v / step)) < 1e-6)) ?? 0.01;
-}
-
 const snap = (value, step) => Number((Math.round(value / step) * step).toFixed(2));
 
+/** Dial steps a grinder can be set to move in. */
+export const GRINDER_STEPS = [1, 0.5, 0.1];
+
 /**
- * Which way the grinder's numbers run. Worked out from the logged shot times
- * (a finer grind runs slower); assumed to be "higher is coarser" until the
- * brews show otherwise.
+ * The grinder as the user has described it in Settings: which way its numbers
+ * run and how far one step on the dial is. Neither is worked out from the
+ * brews: a few uneven shots or one mistyped grind would flip the answer.
  */
-function grinderScale(brews) {
-  const points = brews
-    .map((b) => [parseGrind(b.grind), b.time])
-    .filter(([grind, time]) => grind !== null && isNum(time));
-  let trend = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    for (let j = i + 1; j < points.length; j += 1) {
-      trend += Math.sign((points[i][0] - points[j][0]) * (points[i][1] - points[j][1]));
-    }
-  }
-  return { higherIsCoarser: trend <= 0, known: trend !== 0 };
+export function grinderOf(settings) {
+  return {
+    higherIsCoarser: settings?.higherIsCoarser !== false,
+    step: GRINDER_STEPS.includes(settings?.step) ? settings.step : 1,
+  };
 }
 
 function grindSuggestion(ctx, target, reason) {
@@ -149,7 +140,7 @@ function grindFromRatings(ctx) {
       return null;
     }
     // The side the taste points to goes first, then the better-rated one.
-    const wanted = (g) => (taste && scale.known && isFiner(g.value) === (taste.lean === 'under') ? 1 : 0);
+    const wanted = (g) => (taste && isFiner(g.value) === (taste.lean === 'under') ? 1 : 0);
     const toward = open.sort((a, b) => wanted(b) - wanted(a) || b.rating - a.rating || gap(b) - gap(a))[0];
     const tasted = wanted(toward) ? ` Your best shot tasted ${taste.word}, so the ${isFiner(toward.value) ? 'finer' : 'coarser'} side is the one to try.` : '';
     return grindSuggestion(ctx, snap((top.value + toward.value) / 2, step),
@@ -162,7 +153,7 @@ function grindFromRatings(ctx) {
   if (target < 0) return null;
   const further = isFiner(target) ? 'finer' : 'coarser';
   let tasted = '';
-  if (taste && scale.known) {
+  if (taste) {
     if (isFiner(target) !== (taste.lean === 'under')) {
       // Going further would make the tagged fault worse, so leave the grind and tune the yield.
       ctx.grindHeld = `Grind ${fmt(top.value)} is your best so far (${score(top)}), but it tasted ${taste.word}, so going ${further} is unlikely to help.`;
@@ -190,8 +181,7 @@ function stepGrind(ctx, finer, why) {
   }
   const target = snap(top.value + (finer === scale.higherIsCoarser ? -step : step), step);
   if (target < 0) return null;
-  const assumed = scale.known ? '' : ' This assumes lower numbers are finer on your grinder.';
-  return grindSuggestion(ctx, target, why + assumed);
+  return grindSuggestion(ctx, target, why);
 }
 
 /** With one grind setting tried, a sour or bitter best shot says which way to go. */
@@ -303,11 +293,13 @@ function repeat(ctx) {
 }
 
 /**
- * @param brews every brew of one coffee: { dose, grind, time, yield, rating, brewedAt }
+ * @param brews every brew of one coffee: { dose, grind, time, yield, rating, tastes, brewedAt }
+ * @param grinder the grinder settings, see grinderOf(); defaults to higher is coarser, steps of 1
  * @returns null with fewer than two rated brews, otherwise
  *   { kind, changed, headline, reason, recipe: { dose, grind, yield }, base }
  */
-export function suggestNext(brews) {
+export function suggestNext(brews, grinder) {
+  const { step, higherIsCoarser } = grinderOf(grinder);
   const rated = (brews || []).filter((b) => isNum(b.rating));
   if (rated.length < 2) return null;
 
@@ -320,8 +312,8 @@ export function suggestNext(brews) {
     top,
     base,
     numeric,
-    step: resolution(numeric.map((g) => g.value)),
-    scale: grinderScale(rated),
+    step,
+    scale: { higherIsCoarser },
     taste: tasteAt(top, base),
     grindSettled: false,
     grindHeld: null, // set to the reason when taste rules out the next grind step

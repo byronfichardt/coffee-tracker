@@ -362,7 +362,7 @@ input[type="number"]::-webkit-inner-spin-button { display: none; }
   font-weight: 600;
   text-transform: capitalize;
 }
-.taste-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.taste-btn[aria-pressed="true"], .taste-btn[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .actions.stack { flex-direction: column; }
