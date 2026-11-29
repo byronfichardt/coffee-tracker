@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestNext } from '../public/suggest.js';
+import { suggestNext, TASTES, tastesOf, tasteHint } from '../public/suggest.js';
 
 let day = 0;
 /** brew(grind, time, rating, overrides) - logged one day after the previous one. */
@@ -102,4 +102,98 @@ test('with a good shot time and one grind setting, tries the yield then the grin
   assert.equal(s.changed, 'grind');
   assert.equal(s.recipe.yield, null);
   assert.match(s.reason, /only tried one grind setting/);
+});
+
+/* ---------- taste tags ---------- */
+
+test('reads taste tags leniently and turns them into a hint', () => {
+  assert.deepEqual(tastesOf({}), []);
+  assert.deepEqual(tastesOf({ tastes: 'sour' }), []);
+  assert.deepEqual(tastesOf({ tastes: ['harsh', 'nonsense', 'sour'] }), ['sour', 'harsh']);
+  assert.deepEqual(TASTES, ['sour', 'bitter', 'balanced', 'weak', 'harsh']);
+
+  assert.match(tasteHint(['sour']), /grind finer or pull a longer shot/);
+  assert.match(tasteHint(['bitter']), /grind coarser or pull a shorter shot/);
+  assert.match(tasteHint(['harsh']), /grind coarser/);
+  assert.match(tasteHint(['weak']), /shorter shot/);
+  assert.match(tasteHint(['sour', 'bitter']), /unevenly/);
+  assert.equal(tasteHint(['balanced']), null);
+  assert.equal(tasteHint([]), null);
+});
+
+test('with one grind setting, a sour or bitter best shot decides the direction', () => {
+  // Without tags this recipe goes to the yield (see the test above).
+  const sour = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['sour'] })]);
+  assert.equal(sour.changed, 'grind');
+  assert.equal(sour.recipe.grind, '11');
+  assert.match(sour.reason, /tasted sour, which usually means it is under-extracted/);
+  assert.match(sour.reason, /assumes lower numbers are finer/);
+
+  const bitter = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['bitter'] })]);
+  assert.equal(bitter.recipe.grind, '13');
+  assert.match(bitter.headline, /coarser: 12 → 13/);
+
+  const harsh = suggestNext([brew('3B', 27, 6), brew('3B', 28, 7, { tastes: ['harsh'] })]);
+  assert.match(harsh.headline, /a little coarser than 3B/);
+  assert.match(harsh.reason, /tasted harsh/);
+
+  // Tags on another brew at the same grind count when the best brew has none.
+  const other = suggestNext([brew(12, 27, 6, { tastes: ['sour'] }), brew(12, 28, 7)]);
+  assert.equal(other.recipe.grind, '11');
+});
+
+test('a sour shot that already ran slow goes to the yield, not a finer grind', () => {
+  const s = suggestNext([brew(12, 36, 5), brew(12, 35, 6, { tastes: ['sour'] })]);
+  assert.equal(s.changed, 'yield');
+  assert.equal(s.recipe.grind, '12');
+  assert.equal(s.recipe.yield, 38);
+  assert.match(s.reason, /tasted sour but already took 35 s/);
+
+  const fast = suggestNext([brew(12, 18, 5), brew(12, 19, 6, { tastes: ['bitter'] })]);
+  assert.equal(fast.changed, 'yield');
+  assert.equal(fast.recipe.yield, 34);
+  assert.match(fast.reason, /tasted bitter but ran in only 19 s/);
+});
+
+test('taste stops a grind step that would make the fault worse', () => {
+  // 11 beat 12, so the ratings say go finer; a bitter 11 says finer will not help.
+  const held = suggestNext([brew(12, 22, 5), brew(11, 26, 7, { tastes: ['bitter'] })]);
+  assert.equal(held.changed, 'yield');
+  assert.equal(held.recipe.grind, '11');
+  assert.equal(held.recipe.yield, 34);
+  assert.match(held.reason, /tasted bitter, so going finer is unlikely to help/);
+
+  const agrees = suggestNext([brew(12, 22, 5), brew(11, 26, 7, { tastes: ['sour'] })]);
+  assert.equal(agrees.recipe.grind, '10');
+  assert.match(agrees.reason, /tasted sour, which points the same way/);
+});
+
+test('taste picks the side of the best grind to fill in first', () => {
+  // Untagged, the gap towards the better-rated 10 is tried first (11).
+  const s = suggestNext([brew(14, 20, 5), brew(12, 27, 8, { tastes: ['bitter'] }), brew(10, 36, 6)]);
+  assert.equal(s.recipe.grind, '13');
+  assert.match(s.reason, /tasted bitter, so the coarser side/);
+});
+
+test('taste picks the yield direction once the grind is settled', () => {
+  // Untagged, a 1:2 shot goes longer (38 g).
+  const bitter = suggestNext([brew(13, 22, 5), brew(12, 27, 8, { tastes: ['bitter'] }), brew(11, 33, 6)]);
+  assert.equal(bitter.changed, 'yield');
+  assert.equal(bitter.recipe.yield, 34);
+  assert.match(bitter.reason, /grind is settled.*still tasted bitter/);
+
+  const weak = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['weak'] })]);
+  assert.equal(weak.changed, 'yield');
+  assert.equal(weak.recipe.yield, 34);
+  assert.match(weak.reason, /tasted weak/);
+});
+
+test('balanced, or sour and bitter together, changes nothing', () => {
+  const plain = suggestNext([brew(12, 27, 6), brew(12, 28, 7)]);
+  day = 0;
+  const balanced = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['balanced'] })]);
+  day = 0;
+  const mixed = suggestNext([brew(12, 27, 6), brew(12, 28, 7, { tastes: ['sour', 'bitter'] })]);
+  assert.deepEqual([balanced.headline, balanced.reason], [plain.headline, plain.reason]);
+  assert.deepEqual([mixed.headline, mixed.reason], [plain.headline, plain.reason]);
 });

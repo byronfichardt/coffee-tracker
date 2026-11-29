@@ -1,6 +1,7 @@
 // All data lives in IndexedDB on this device.
 //   coffees: { id, name, roaster, ..., thumb, createdAt, updatedAt }
-//   brews:   { id, coffeeId, dose, grind, time, yield, rating, note, brewedAt }
+//   brews:   { id, coffeeId, dose, grind, time, yield, rating, tastes, note, brewedAt }
+//            (tastes is an optional list of taste tags; backups carry it as part of the brew)
 //   photos:  { id: "<coffeeId>:<side>", coffeeId, side, data }   (full-size JPEG data URLs)
 
 const DB_NAME = 'coffee-tracker';
