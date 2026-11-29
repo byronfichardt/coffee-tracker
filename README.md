@@ -15,7 +15,10 @@ dialling in espresso with them.
 - **Get a suggestion for the next brew.** From the second brew on, each coffee
   shows a "Try next" recipe that changes one thing (grind first, then yield) in
   the direction your ratings point, with the reason. It is worked out on the
-  phone from your own brews; see `public/suggest.js` for the rules.
+  phone from your own brews; see `public/suggest.js` for the rules. Settings
+  has two facts about your grinder that the suggestion relies on: whether a
+  higher number grinds coarser or finer, and how big one step on the dial is
+  (it starts at "coarser" and steps of 1).
 - **Tag how a brew tasted** (sour, bitter, balanced, weak, harsh). The tags are
   optional, show in the brew list and are part of the backup. Saving a sour,
   bitter, harsh or weak brew shows a one-line hint, and the tags on your best
