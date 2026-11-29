@@ -1,11 +1,12 @@
 import { h, icon } from './dom.js';
 import * as db from './db.js';
 import { fileToJpeg, makeThumb } from './images.js';
-import { suggestNext, TASTES, tastesOf, tasteHint } from './suggest.js';
+import { suggestNext, TASTES, tastesOf, tasteHint, grinderOf, GRINDER_STEPS } from './suggest.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const PASSWORD_KEY = 'coffee-tracker:app-password';
 const CONFIG_KEY = 'coffee-tracker:server-config';
+const GRINDER_KEY = 'coffee-tracker:grinder';
 
 const app = document.getElementById('app');
 const cameraInput = document.getElementById('camera-input');
@@ -91,6 +92,15 @@ function bestBrew(brews) {
     (best, b) => (!best || b.rating > best.rating || (b.rating === best.rating && b.brewedAt > best.brewedAt) ? b : best),
     null,
   );
+}
+
+/** The grinder as set in Settings: { higherIsCoarser, step }. Kept on this device. */
+function grinder() {
+  try {
+    return grinderOf(JSON.parse(localStorage.getItem(GRINDER_KEY) || '{}'));
+  } catch {
+    return grinderOf();
+  }
 }
 
 let toastTimer;
@@ -443,7 +453,7 @@ async function coffeeView(id) {
   if (!coffee) return notFound();
   brews.sort((a, b) => (a.brewedAt < b.brewedAt ? 1 : -1));
   const best = bestBrew(brews);
-  const next = suggestNext(brews);
+  const next = suggestNext(brews, grinder());
 
   const facts = [
     ['Origin', [coffee.origin, coffee.region].filter(Boolean).join(', ')],
@@ -558,13 +568,11 @@ function brewSheet(coffee, brews, existing, preset) {
   const tastes = new Set(tastesOf(start));
   let changed = false;
 
-  const stepper = (input, step, { text = false } = {}) => {
+  const stepper = (input, step) => {
     const bump = (direction) => {
       const current = parseNumber(input.value);
       if (current === null && input.value.trim() !== '') return; // non-numeric grind such as "3B"
-      // A grind typed with decimals moves in tenths; a whole-number grind moves in whole steps.
-      const size = text && /[.,]\d/.test(input.value) ? 0.1 : step;
-      const next = Math.max(0, Math.round(((current ?? 0) + direction * size) * 100) / 100);
+      const next = Math.max(0, Math.round(((current ?? 0) + direction * step) * 100) / 100);
       input.value = String(next);
     };
     return h('div', { class: 'stepper' },
@@ -650,7 +658,7 @@ function brewSheet(coffee, brews, existing, preset) {
       !existing && preset ? ' · the suggested recipe' : !existing && last ? ' · starting from your last brew' : ''),
     h('div', { class: 'grid' },
       field('Beans in (g)', stepper(dose, 0.5)),
-      field('Grind size', stepper(grind, 1, { text: true })),
+      field('Grind size', stepper(grind, grinder().step)),
       field('Yield out (g)', stepper(yieldOut, 1), { hint: 'Optional' }),
       h('div', { class: 'field wide' },
         h('span', { class: 'field-label' }, 'Extraction time'),
@@ -782,6 +790,25 @@ async function editView(id) {
 
 /* ---------- settings ---------- */
 
+function saveGrinder(change) {
+  localStorage.setItem(GRINDER_KEY, JSON.stringify({ ...grinder(), ...change }));
+}
+
+/** A row of buttons where exactly one is picked. options: [[value, label], ...] */
+function choice(label, options, current, onPick) {
+  const buttons = options.map(([value, text]) =>
+    h('button', {
+      class: 'taste-btn', type: 'button', role: 'radio', 'aria-checked': String(value === current),
+      onclick: () => {
+        onPick(value);
+        buttons.forEach((btn, i) => btn.setAttribute('aria-checked', String(options[i][0] === value)));
+      },
+    }, text));
+  return h('div', { class: 'field' },
+    h('span', { class: 'field-label' }, label),
+    h('div', { class: 'tastes', role: 'radiogroup', 'aria-label': label }, buttons));
+}
+
 async function settingsView() {
   const [coffees, brews] = await Promise.all([db.listCoffees(), db.allBrews()]);
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
@@ -812,6 +839,15 @@ async function settingsView() {
         ? h('p', { class: 'muted' }, 'On. Photos are sent to OpenRouter (', h('code', null, state.config.model), ') when you add a coffee.')
         : h('p', { class: 'muted' }, 'Off. Set ', h('code', null, 'OPENROUTER_API_KEY'), ' on the server to have coffees filled in from photos. Until then you can type the details in.'),
       state.config.passwordRequired && field('Password for this server', password),
+    ),
+
+    h('section', { class: 'card setting' },
+      h('h3', null, 'Your grinder'),
+      h('p', { class: 'muted' }, 'Used for the "Try next" suggestion and the grind buttons in the brew sheet.'),
+      choice('A higher number grinds', [[true, 'Coarser'], [false, 'Finer']], grinder().higherIsCoarser,
+        (value) => saveGrinder({ higherIsCoarser: value })),
+      choice('One step on the dial is', GRINDER_STEPS.map((step) => [step, String(step)]), grinder().step,
+        (value) => saveGrinder({ step: value })),
     ),
 
     h('section', { class: 'card setting' },
