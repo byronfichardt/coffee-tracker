@@ -1,9 +1,9 @@
 import { h, icon } from './dom.js';
 import * as db from './db.js';
 import { fileToJpeg, makeThumb } from './images.js';
-import { suggestNext } from './suggest.js';
+import { suggestNext, TASTES, tastesOf, tasteHint } from './suggest.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PASSWORD_KEY = 'coffee-tracker:app-password';
 const CONFIG_KEY = 'coffee-tracker:server-config';
 
@@ -94,12 +94,12 @@ function bestBrew(brews) {
 }
 
 let toastTimer;
-function toast(message) {
+function toast(message, ms = 3200) {
   const el = document.getElementById('toast');
   el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 function go(hash, { replace = false } = {}) {
@@ -530,6 +530,8 @@ async function coffeeView(id) {
               h('span', { class: 'brew-main' },
                 `${num(brew.dose)} g`, brew.yield ? ` → ${num(brew.yield)} g` : '', ` · ${num(brew.time)} s`),
               h('span', { class: 'brew-sub' }, [`Grind ${brew.grind}`, ratio(brew)].filter(Boolean).join(' · ')),
+              tastesOf(brew).length > 0 && h('span', { class: 'brew-tastes' },
+                tastesOf(brew).map((taste) => h('span', { class: 'taste' }, taste))),
               brew.note && h('span', { class: 'brew-note' }, brew.note),
             ),
             h('span', { class: 'brew-date' }, relativeDay(brew.brewedAt)),
@@ -550,9 +552,10 @@ function brewSheet(coffee, brews, existing, preset) {
   const last = preset || brews[0]; // a suggested recipe, or the newest brew
   const start = existing || {
     dose: last?.dose ?? null, grind: last?.grind ?? '', time: null, yield: last?.yield ?? null,
-    rating: null, note: '', brewedAt: new Date().toISOString(),
+    rating: null, tastes: [], note: '', brewedAt: new Date().toISOString(),
   };
   let rating = start.rating;
+  const tastes = new Set(tastesOf(start));
   let changed = false;
 
   const stepper = (input, step, { text = false } = {}) => {
@@ -594,6 +597,21 @@ function brewSheet(coffee, brews, existing, preset) {
       },
     }, value));
 
+  // Any mix of tags can be picked, except that "balanced" stands alone.
+  const tasteButtons = TASTES.map((taste) =>
+    h('button', {
+      class: 'taste-btn', type: 'button', 'aria-pressed': String(tastes.has(taste)),
+      onclick: () => {
+        if (tastes.has(taste)) tastes.delete(taste);
+        else {
+          if (taste === 'balanced') tastes.clear();
+          else tastes.delete('balanced');
+          tastes.add(taste);
+        }
+        tasteButtons.forEach((btn, i) => btn.setAttribute('aria-pressed', String(tastes.has(TASTES[i]))));
+      },
+    }, taste));
+
   return openSheet(existing ? 'Edit brew' : 'New brew', (close) => h('form', {
     class: 'sheet-body',
     onsubmit: async (event) => {
@@ -608,6 +626,7 @@ function brewSheet(coffee, brews, existing, preset) {
         ratingError.scrollIntoView({ block: 'center' });
         return;
       }
+      const picked = TASTES.filter((taste) => tastes.has(taste));
       await db.saveBrew({
         id: existing?.id || uid(),
         coffeeId: coffee.id,
@@ -616,11 +635,15 @@ function brewSheet(coffee, brews, existing, preset) {
         time: stopwatch.seconds(),
         yield: parseNumber(yieldOut.value),
         rating,
+        tastes: picked,
         note: note.value.trim(),
         brewedAt: new Date(when.value).toISOString(),
       });
       changed = true;
       close();
+      // A hint for the next shot, when the tags are new or have changed.
+      const hint = tasteHint(picked);
+      if (hint && picked.join() !== tastesOf(existing).join()) toast(hint, 6000);
     },
   },
     h('p', { class: 'muted small sheet-sub' }, coffee.name,
@@ -641,6 +664,11 @@ function brewSheet(coffee, brews, existing, preset) {
       h('div', { class: 'rates', role: 'radiogroup', 'aria-labelledby': 'rating-label' }, ratingButtons),
       h('div', { class: 'rates-scale' }, h('span', null, 'Bad'), h('span', null, 'Great')),
       ratingError,
+    ),
+    h('div', { class: 'field wide' },
+      h('span', { class: 'field-label', id: 'taste-label' }, 'How did it taste?'),
+      h('div', { class: 'tastes', role: 'group', 'aria-labelledby': 'taste-label' }, tasteButtons),
+      h('span', { class: 'field-hint' }, 'Optional. Sour or bitter steers the next suggestion.'),
     ),
     field('Note', note, { wide: true }),
     field('When', when, { wide: true }),
