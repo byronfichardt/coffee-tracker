@@ -243,6 +243,8 @@ code { font-size: 0.9em; background: var(--sunken); padding: 1px 5px; border-rad
 .brew-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .brew-main { font-weight: 600; font-variant-numeric: tabular-nums; }
 .brew-sub { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.brew-tastes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.taste { padding: 1px 8px; border-radius: 999px; background: var(--sunken); color: var(--muted); font-size: 0.78rem; font-weight: 600; }
 .brew-note { font: italic 0.95rem/1.35 var(--serif); margin-top: 4px; overflow-wrap: anywhere; }
 .brew-date { flex: none; color: var(--muted); font-size: 0.82rem; padding-top: 2px; }
 
@@ -349,6 +351,18 @@ input[type="number"]::-webkit-inner-spin-button { display: none; }
 }
 .rate[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .rates-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.78rem; }
+
+.tastes { display: flex; flex-wrap: wrap; gap: 6px; }
+.taste-btn {
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.taste-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .actions.stack { flex-direction: column; }

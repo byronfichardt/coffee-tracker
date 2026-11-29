@@ -16,6 +16,11 @@ dialling in espresso with them.
   shows a "Try next" recipe that changes one thing (grind first, then yield) in
   the direction your ratings point, with the reason. It is worked out on the
   phone from your own brews; see `public/suggest.js` for the rules.
+- **Tag how a brew tasted** (sour, bitter, balanced, weak, harsh). The tags are
+  optional, show in the brew list and are part of the backup. Saving a sour,
+  bitter, harsh or weak brew shows a one-line hint, and the tags on your best
+  shot steer the suggestion: sour points to a finer grind or a longer shot,
+  bitter or harsh to a coarser grind or a shorter one.
 - **Your data stays on your phone.** Coffees, brews and photos live in the
   browser's storage (IndexedDB). There are no accounts and no database. Settings
   has an export/import backup.
