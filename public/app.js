@@ -4,7 +4,7 @@ import { fileToJpeg, makeThumb } from './images.js';
 import { suggestNext, TASTES, tastesOf, tasteHint, grinderOf, GRINDER_STEPS } from './suggest.js';
 import { localDate, daysBetween, daysOffRoast, sortCoffees, previousCoffees } from './coffees.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const PASSWORD_KEY = 'coffee-tracker:app-password';
 const CONFIG_KEY = 'coffee-tracker:server-config';
 const GRINDER_KEY = 'coffee-tracker:grinder';
