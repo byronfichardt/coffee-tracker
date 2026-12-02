@@ -75,7 +75,7 @@ exception).
 | `OPENROUTER_API_KEY` | none | Enables reading bag photos. Without it the app works, but you type the details in. |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Any OpenRouter model that accepts image input. |
 | `APP_PASSWORD` | none | If set, each device is asked for it once before the server will read photos. Recommended when the app is reachable from the internet, so nobody else can spend your OpenRouter credit. |
-| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app. The rate limits need the real client address: with `0` they use the address of the connection and ignore `X-Forwarded-For`; with `1` they use the entry the proxy added (the last one), and so on. Set it to `1` behind a single HTTPS proxy. If you leave it at `0` there, every request looks like it comes from the proxy, so all visitors are counted as one: ten wrong passwords from a stranger would lock you out too. Leave it at `0` when the app is reached directly, or anyone could dodge the limits by sending their own header. |
+| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app: `1` behind kamal-proxy or another single HTTPS proxy, `0` when the app is reached directly. It decides where the app takes a visitor's address from. See [Rate limits and the visitor's address](#rate-limits-and-the-visitors-address). |
 | `PORT` | `80` | Port the server listens on inside the container. |
 | `STORAGE_DIR` | `/storage` | Where the optional `config.json` is looked up. |
 
@@ -93,6 +93,24 @@ win when both are present.
 Settings in the app shows whether photo reading is on and which model is used.
 If the model id is wrong, adding a coffee shows OpenRouter's error message and
 you can still fill the form in by hand.
+
+### Rate limits and the visitor's address
+
+The server reads at most 30 sets of photos per visitor in ten minutes, and locks
+a visitor out for ten minutes after 10 wrong passwords. For that it has to know
+which visitor is which.
+
+- **Before version 1.3.0** the app identified each visitor by an address that
+  the visitor's own device could make up. Someone guessing the app password
+  could send a different fake address with every guess, so the "10 wrong guesses
+  and you're locked out" rule never triggered for them.
+- **Now**, with `TRUSTED_PROXIES=1`, the app takes the visitor's address from
+  the proxy in front of it, which reports the real one and can't be faked by the
+  visitor. Ten wrong guesses from the same person locks that person out,
+  whatever they send. The Kamal deploy sets this in `config/deploy.yml`.
+- With `0`, the default, the app uses the address of the connection itself.
+  That is right when the app is reached directly. Behind a proxy every
+  connection comes from the proxy, so all visitors would be counted as one.
 
 ## Deploying with Kamal
 
