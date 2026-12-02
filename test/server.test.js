@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApp, clientIp, loadConfig, parseModelJson, normaliseCoffee } from '../server.js';
+import { createApp, clientIp, limitKey, loadConfig, parseModelJson, normaliseCoffee } from '../server.js';
 
 const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
@@ -184,4 +184,40 @@ test('the client address comes from the trusted end of X-Forwarded-For', () => {
   assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent' }).trustedProxies, 0);
   assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', TRUSTED_PROXIES: '1' }).trustedProxies, 1);
   assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', TRUSTED_PROXIES: 'lots' }).trustedProxies, 0);
+});
+
+test('IPv6 addresses are counted by their /64, IPv4 addresses one by one', () => {
+  assert.equal(limitKey('203.0.113.7'), '203.0.113.7');
+  assert.equal(limitKey('::ffff:203.0.113.7'), '203.0.113.7'); // IPv4 through an IPv6 socket
+  assert.equal(limitKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
+  assert.equal(limitKey('2001:0DB8:0001:0002::1'), '2001:db8:1:2::/64');
+  assert.equal(limitKey('2001:db8:1:3::1'), '2001:db8:1:3::/64');
+  assert.equal(limitKey('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(limitKey('::1'), '0:0:0:0::/64');
+  assert.equal(limitKey('fe80::1%eth0'), 'fe80:0:0:0::/64');
+  assert.equal(limitKey('64:ff9b::203.0.113.7'), '64:ff9b:0:0::/64');
+  assert.equal(limitKey('not an address'), 'not an address');
+  assert.equal(limitKey(undefined), '');
+});
+
+test('moving around inside one IPv6 /64 does not get a fresh failed-password counter', async (t) => {
+  const app = await start({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1', appPassword: 'beans', trustedProxies: 1 });
+  t.after(app.close);
+  const guess = (address, password = 'guess') =>
+    post(app.url, { images: [PHOTO] }, { 'X-App-Password': password, 'X-Forwarded-For': address });
+  for (let i = 0; i < 10; i++) assert.equal((await guess(`2001:db8:1:2::${(i + 1).toString(16)}`)).status, 401);
+  assert.equal((await guess('2001:db8:1:2:ffff:ffff:ffff:ffff', 'beans')).status, 429);
+  // The /64 next door is somebody else.
+  assert.equal((await guess('2001:db8:1:3::1')).status, 401);
+});
+
+test('wrong passwords from many addresses add up to a lockout for everyone', async (t) => {
+  const app = await start({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1', appPassword: 'beans', trustedProxies: 1 });
+  t.after(app.close);
+  const guess = (address, password = 'guess') =>
+    post(app.url, { images: [PHOTO] }, { 'X-App-Password': password, 'X-Forwarded-For': address });
+  // One guess each from 100 addresses: none of them is near its own limit of 10.
+  for (let i = 0; i < 100; i++) assert.equal((await guess(`198.51.${Math.floor(i / 250)}.${i % 250}`)).status, 401);
+  assert.equal((await guess('192.0.2.1')).status, 429);
+  assert.equal((await guess('192.0.2.2', 'beans')).status, 429); // the right password too, until the window passes
 });
