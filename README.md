@@ -75,7 +75,7 @@ exception).
 | `OPENROUTER_API_KEY` | none | Enables reading bag photos. Without it the app works, but you type the details in. |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Any OpenRouter model that accepts image input. |
 | `APP_PASSWORD` | none | If set, each device is asked for it once before the server will read photos. Recommended when the app is reachable from the internet, so nobody else can spend your OpenRouter credit. |
-| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app. The rate limits need the real client address: with `0` they use the address of the connection and ignore `X-Forwarded-For`; with `1` they use the entry the proxy added (the last one), and so on. Set it to `1` behind a single HTTPS proxy, otherwise every visitor shares one limit. Leave it at `0` if the app is reached directly, or anyone could dodge the limits by sending their own header. |
+| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app. The rate limits need the real client address: with `0` they use the address of the connection and ignore `X-Forwarded-For`; with `1` they use the entry the proxy added (the last one), and so on. Set it to `1` behind a single HTTPS proxy. If you leave it at `0` there, every request looks like it comes from the proxy, so all visitors are counted as one: ten wrong passwords from a stranger would lock you out too. Leave it at `0` when the app is reached directly, or anyone could dodge the limits by sending their own header. |
 | `PORT` | `80` | Port the server listens on inside the container. |
 | `STORAGE_DIR` | `/storage` | Where the optional `config.json` is looked up. |
 
