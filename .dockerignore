@@ -8,3 +8,4 @@ test
 README.md
 docker-compose.yml
 Dockerfile
+e2e

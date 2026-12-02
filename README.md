@@ -112,6 +112,22 @@ which visitor is which.
   That is right when the app is reached directly. Behind a proxy every
   connection comes from the proxy, so all visitors would be counted as one.
 
+Two more rules cover someone who has many addresses to guess from:
+
+- An IPv6 address is counted by its /64, the block one home or server normally
+  gets, so hopping between addresses inside it does not help.
+- Wrong passwords from all addresses together are capped at 100 in ten minutes.
+  Past that, every password is refused until the ten minutes are over, the right
+  one included. So a sustained attack can keep you from reading bag photos while
+  it lasts (the rest of the app is not affected), but it cannot guess faster
+  than that.
+
+**With a CDN in front as well** (Cloudflare or similar, proxying to
+kamal-proxy), two things have to change together, or every visitor is counted
+as the CDN: set `forward_headers: true` under `proxy` in `config/deploy.yml`, so
+kamal-proxy keeps the address the CDN reports, and set `TRUSTED_PROXIES` to `2`.
+This setup has not been tried with this app.
+
 ## Deploying with Kamal
 
 The app is deployed with [Kamal](https://kamal-deploy.org); the setup is in
@@ -177,7 +193,27 @@ OPENROUTER_API_KEY=sk-or-... npm run dev   # http://localhost:8080
 npm test
 ```
 
-Needs Node 20 or newer. There is nothing to install.
+Needs Node 20 or newer. There is nothing to install for running the app or
+`npm test`, which covers the server and the suggestion and date rules.
+
+The browser tests in `e2e/` drive the app itself in headless Chromium at phone
+width: the brew sheet (closing with unsaved work, failed saves, double taps),
+days off roast, the backup date in Settings, finished bags and adding a coffee
+bought before. They are the only thing with a dependency, Playwright:
+
+```bash
+npm install
+```
+
+```bash
+npx playwright install chromium   # once
+```
+
+```bash
+npm run test:e2e
+```
+
+Run them after changing anything in `public/`.
 
 ## Backups
 
