@@ -1,5 +1,7 @@
 // All data lives in IndexedDB on this device.
-//   coffees: { id, name, roaster, ..., thumb, createdAt, updatedAt }
+//   coffees: { id, name, roaster, ..., thumb, createdAt, updatedAt, finished, previousId }
+//            (finished marks an empty bag; previousId is the earlier bag of the same
+//            coffee that this one was started from. Both are optional.)
 //   brews:   { id, coffeeId, dose, grind, time, yield, rating, tastes, note, brewedAt }
 //            (tastes is an optional list of taste tags; backups carry it as part of the brew)
 //   photos:  { id: "<coffeeId>:<side>", coffeeId, side, data }   (full-size JPEG data URLs)

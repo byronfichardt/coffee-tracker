@@ -1,6 +1,6 @@
 {
   "name": "coffee-tracker",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "A small PWA for tracking coffees and dialling in espresso.",
   "private": true,
   "type": "module",

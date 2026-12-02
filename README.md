@@ -11,7 +11,10 @@ dialling in espresso with them.
   yield, a 1 to 10 rating and an optional note. A new brew starts from the
   settings of your last one, and the best-rated recipe stays pinned at the top.
   The extraction time has a stopwatch, and the number can also be typed in or
-  corrected by hand.
+  corrected by hand. When the coffee has a roast date, each brew also shows how
+  many days off roast it was pulled ("Day 9"). A brew sheet with something in it
+  (a running stopwatch included) asks before it is closed by a tap outside it,
+  Escape or the back gesture, so a shot is not lost to a stray tap.
 - **Get a suggestion for the next brew.** From the second brew on, each coffee
   shows a "Try next" recipe that changes one thing (grind first, then yield) in
   the direction your ratings point, with the reason. It is worked out from the
@@ -29,6 +32,13 @@ dialling in espresso with them.
   bitter, harsh or weak brew shows a one-line hint, and the tags on your best
   shot steer the suggestion: sour points to a finer grind or a longer shot,
   bitter or harsh to a coarser grind or a shorter one.
+- **Mark a bag as finished** from its page when it is empty. It stays in the
+  list with its brews, below the coffees still in use, and can be reopened.
+- **Add a coffee you have had before** without photographing it again: on the
+  new-coffee screen choose "Bought it before?" and pick it, or use "Bought it
+  again?" on a finished coffee. The details and photos are copied to a new bag,
+  you set the new roast date, and the first brew of the new bag starts from the
+  best recipe of the last one. Each bag keeps its own brews and roast date.
 - **Your data stays on your phone.** Coffees, brews and photos live in the
   browser's storage (IndexedDB). There are no accounts and no database. Settings
   has an export/import backup.
@@ -65,6 +75,7 @@ exception).
 | `OPENROUTER_API_KEY` | none | Enables reading bag photos. Without it the app works, but you type the details in. |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Any OpenRouter model that accepts image input. |
 | `APP_PASSWORD` | none | If set, each device is asked for it once before the server will read photos. Recommended when the app is reachable from the internet, so nobody else can spend your OpenRouter credit. |
+| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app. The rate limits need the real client address: with `0` they use the address of the connection and ignore `X-Forwarded-For`; with `1` they use the entry the proxy added (the last one), and so on. Set it to `1` behind a single HTTPS proxy, otherwise every visitor shares one limit. Leave it at `0` if the app is reached directly, or anyone could dodge the limits by sending their own header. |
 | `PORT` | `80` | Port the server listens on inside the container. |
 | `STORAGE_DIR` | `/storage` | Where the optional `config.json` is looked up. |
 
@@ -83,19 +94,59 @@ Settings in the app shows whether photo reading is on and which model is used.
 If the model id is wrong, adding a coffee shows OpenRouter's error message and
 you can still fill the form in by hand.
 
+## Deploying with Kamal
+
+The app is deployed with [Kamal](https://kamal-deploy.org); the setup is in
+`config/deploy.yml`. Kamal builds the image, pushes it to `ghcr.io`, and runs it
+on the server behind kamal-proxy, which terminates HTTPS for the host named
+under `proxy.host` (Let's Encrypt certificate) and checks `/up`.
+
+It needs three secrets, which Kamal reads from `.kamal/secrets`. That file is
+not committed; create it locally:
+
+| Secret | What it is |
+| --- | --- |
+| `KAMAL_REGISTRY_PASSWORD` | A GitHub token that may write packages, for pushing the image to `ghcr.io`. |
+| `OPENROUTER_API_KEY` | The OpenRouter key for reading bag photos. |
+| `APP_PASSWORD` | The password each device is asked for before the server reads photos. |
+
+```bash
+# .kamal/secrets - take the values from your shell, a password manager, or an untracked env file
+KAMAL_REGISTRY_PASSWORD=$KAMAL_REGISTRY_PASSWORD
+OPENROUTER_API_KEY=$OPENROUTER_API_KEY
+APP_PASSWORD=$APP_PASSWORD
+```
+
+Then, from the repository:
+
+```bash
+kamal setup     # first time on a server: installs Docker and the proxy, then deploys
+```
+
+```bash
+kamal deploy    # every later release
+```
+
+The plain settings (`PORT`, `STORAGE_DIR`, `TRUSTED_PROXIES=1` for kamal-proxy)
+are in `config/deploy.yml` under `env.clear`. No volume is mounted: the server
+keeps no data, everything is on the phones. To deploy somewhere else, change
+`servers`, `proxy.host` and the registry user in that file.
+
 ## Deploying with ONCE
 
-The image follows the ONCE conventions: it serves HTTP on port 80, answers the
-health check at `/up`, and keeps its only persistent file in `/storage`. Because
-ONCE passes a fixed set of environment variables, use `/storage/config.json` for
-the OpenRouter key.
+The image also follows the ONCE conventions: it serves HTTP on port 80, answers
+the health check at `/up`, and keeps its only persistent file in `/storage`.
+Because ONCE passes a fixed set of environment variables, use
+`/storage/config.json` for the OpenRouter key, the app password and
+`TRUSTED_PROXIES` (`1`, as ONCE also puts a proxy in front).
 
 ## How it is built
 
 - `server.js` is a dependency-free Node server. It serves `public/` and exposes
   `POST /api/extract`, which forwards one or two photos to OpenRouter and returns
   the extracted fields. The API key never reaches the browser. The endpoint is
-  rate limited per IP.
+  rate limited per IP, and wrong passwords lock an IP out for a while; see
+  `TRUSTED_PROXIES` above for where that IP comes from.
 - `public/` is the app: plain HTML, CSS and ES modules, no build step. Photos
   are downscaled on the phone before they are stored or sent.
 - `public/sw.js` caches the app shell so it opens offline. Adding a coffee from
@@ -114,5 +165,9 @@ Needs Node 20 or newer. There is nothing to install.
 
 Browsers can clear a site's storage, most often on iPhones when a site that has
 not been added to the home screen goes unused for a few weeks. Install the app
-to the home screen and use **Settings → Export backup** occasionally. Importing
-a backup merges it into whatever is already on the device.
+to the home screen and use **Settings → Export backup** occasionally. Settings
+shows when a backup was last exported from the device and nudges you when that
+is more than four weeks ago (or never). If the browser has not marked the
+storage as persistent, Settings also has a button to ask it to; browsers mostly
+agree once the app is installed. Importing a backup merges it into whatever is
+already on the device.
