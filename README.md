@@ -148,7 +148,7 @@ kamal deploy    # every later release
 The plain settings (`PORT`, `STORAGE_DIR`, `TRUSTED_PROXIES=1` for kamal-proxy)
 are in `config/deploy.yml` under `env.clear`. No volume is mounted: the server
 keeps no data, everything is on the phones. To deploy somewhere else, change
-`servers`, `proxy.host` and the registry user in that file.
+`servers`, `proxy.host`, `image` and the registry user in that file.
 
 ## Deploying with ONCE
 

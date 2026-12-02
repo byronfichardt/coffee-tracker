@@ -101,9 +101,16 @@ function grinder() {
   }
 }
 
+/** The sheets that are open, oldest first. */
+const openSheets = [];
+
 let toastTimer;
 function toast(message, ms = 3200) {
   const el = document.getElementById('toast');
+  // An open sheet is a modal dialog and covers the rest of the page, so the
+  // toast has to sit inside the topmost one to be seen (and read out).
+  const host = openSheets.at(-1) || document.body;
+  if (el.parentNode !== host) host.append(el);
   el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);
@@ -171,8 +178,16 @@ function openSheet(title, build, { beforeDismiss } = {}) {
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); dismiss(); });
   document.body.append(dialog);
   dialog.showModal();
+  openSheets.push(dialog);
   return new Promise((resolve) => {
-    dialog.addEventListener('close', () => { dialog.remove(); resolve(); });
+    dialog.addEventListener('close', () => {
+      openSheets.splice(openSheets.indexOf(dialog), 1);
+      // A toast that is showing moves out with the sheet instead of going away with it.
+      const toastEl = document.getElementById('toast');
+      if (dialog.contains(toastEl)) (openSheets.at(-1) || document.body).append(toastEl);
+      dialog.remove();
+      resolve();
+    });
   });
 }
 
@@ -256,7 +271,10 @@ async function listView() {
 /* ---------- add a coffee: photos -> read -> check -> save ---------- */
 
 function newDraft() {
-  return { front: null, back: null, phase: 'photos', fields: {}, error: null, aiFilled: false, previousId: null };
+  return {
+    front: null, back: null, phase: 'photos', fields: {}, error: null, aiFilled: false, previousId: null,
+    copied: new Set(), // the sides whose photo was copied from an earlier bag
+  };
 }
 
 /**
@@ -270,6 +288,7 @@ async function startFromPrevious(coffee) {
   fields.roastDate = '';
   state.draft = {
     ...newDraft(), phase: 'form', fields, front: photos.front || null, back: photos.back || null, previousId: coffee.id,
+    copied: new Set(['front', 'back'].filter((side) => photos[side])),
   };
   go('#/new');
 }
@@ -306,6 +325,7 @@ async function addPhotos(entries) {
   for (const [side, file] of entries) {
     try {
       draft[side] = await fileToJpeg(file);
+      draft.copied.delete(side);
     } catch {
       toast('That photo could not be opened. Try again.');
     }
@@ -380,6 +400,8 @@ async function readBag() {
     }
     if (state.draft !== draft) return;
     const found = Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+    // A photo copied from an earlier bag shows that bag's roast date, not this one's.
+    if (draft.copied.size > 0) delete found.roastDate;
     draft.fields = { ...draft.fields, ...found };
     draft.aiFilled = Object.keys(found).length > 0;
     if (!draft.aiFilled) draft.error = 'Nothing readable was found in the photos.';
@@ -521,6 +543,22 @@ function coffeeForm(values, submitLabel, onSave, onChange) {
 
 /* ---------- one coffee and its brews ---------- */
 
+/**
+ * The best brew of the bag this coffee follows. A bag that was never brewed is
+ * skipped, so the recipe comes from the last bag that has one.
+ */
+async function lastBagBest(coffee) {
+  const seen = new Set([coffee.id]);
+  let id = coffee.previousId;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const best = bestBrew(await db.listBrews(id));
+    if (best) return best;
+    id = (await db.getCoffee(id))?.previousId;
+  }
+  return null;
+}
+
 async function coffeeView(id) {
   const [coffee, brews, photos] = await Promise.all([db.getCoffee(id), db.listBrews(id), db.getPhotos(id)]);
   if (!coffee) return notFound();
@@ -528,9 +566,7 @@ async function coffeeView(id) {
   const best = bestBrew(brews);
   const next = suggestNext(brews, grinder());
   // A new bag of a coffee that was had before starts from that bag's best recipe.
-  const lastBag = brews.length === 0 && coffee.previousId
-    ? bestBrew(await db.listBrews(coffee.previousId).catch(() => []))
-    : null;
+  const lastBag = brews.length === 0 ? await lastBagBest(coffee).catch(() => null) : null;
 
   const facts = [
     ['Origin', [coffee.origin, coffee.region].filter(Boolean).join(', ')],
@@ -1000,7 +1036,9 @@ async function settingsView() {
       const link = h('a', { href: URL.createObjectURL(blob), download: `coffee-tracker-${new Date().toISOString().slice(0, 10)}.json` });
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-      localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
+      try {
+        localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
+      } catch { /* the backup itself was made; only the date could not be kept */ }
       render({ keepScroll: true });
     } catch (err) {
       toast(`The backup could not be made: ${err?.message || 'not enough memory for the photos'}`, 5000);
