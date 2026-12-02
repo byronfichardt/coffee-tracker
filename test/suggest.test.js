@@ -211,3 +211,72 @@ test('balanced, or sour and bitter together, changes nothing', () => {
   assert.deepEqual([balanced.headline, balanced.reason], [plain.headline, plain.reason]);
   assert.deepEqual([mixed.headline, mixed.reason], [plain.headline, plain.reason]);
 });
+
+/* ---------- when there is nothing left to try ---------- */
+
+test('a 10 ends the search, however the brew was started', () => {
+  // Without the 10 this history asks for a longer shot still.
+  const history = [brew(13, 22, 5), brew(12, 27, 8), brew(11, 33, 6)];
+  assert.equal(suggestNext([...history, brew(12, 29, 9, { yield: 38.4 })]).changed, 'yield');
+  assert.equal(suggestNext([...history, brew(12, 29, 10, { yield: 38.4 })]), null);
+
+  // Also when a bad shot drags that grind's average below another setting's.
+  assert.equal(suggestNext([brew(12, 25, 4), brew(11, 29, 8), brew(12, 27, 10)]), null);
+});
+
+test('after a 10, a different recipe points back to it and a lower repeat reopens the search', () => {
+  const ten = [brew(13, 22, 5), brew(12, 27, 10)];
+
+  const strayed = suggestNext([...ten, brew(11, 33, 7)]);
+  assert.equal(strayed.kind, 'repeat');
+  assert.deepEqual(strayed.recipe, { dose: 18, grind: '12', yield: 36 });
+  assert.match(strayed.reason, /rated this recipe 10/);
+
+  // A shot that ran 1.5 g long is still an attempt at the 10, not something to go back from.
+  assert.equal(suggestNext([...ten, brew(12, 29, 8, { yield: 37.5 })]), null);
+
+  // Back on it, close enough on the scale, and still a 10: nothing to try.
+  assert.equal(suggestNext([...ten, brew(11, 33, 7), brew(12, 27, 10, { yield: 36.6 })]), null);
+
+  // The same recipe no longer tastes like a 10, so there is something to tune again.
+  const faded = suggestNext([...ten, brew(12, 24, 7, { yield: 35.7 })]);
+  assert.notEqual(faded, null);
+  assert.notEqual(faded.kind, 'repeat');
+});
+
+test('the dialled-in recipe is only suggested until it has been pulled again', () => {
+  const dialled = [
+    brew(13, 22, 5), brew(12, 27, 8), brew(11, 33, 6),
+    brew(12, 29, 9, { yield: 38 }), brew(12, 31, 7, { yield: 40 }),
+  ];
+  assert.equal(suggestNext(dialled).headline, 'Go back to your best recipe');
+
+  // Logged by hand with the yield a little off: it still counts as that recipe.
+  assert.equal(suggestNext([...dialled, brew(12, 29, 8, { yield: 38.6 })]), null);
+  assert.equal(suggestNext([...dialled, brew(12, 30, 8, { yield: 39.5 })]), null);
+  assert.equal(suggestNext([...dialled, brew('12.0', 29, 8, { yield: 37.3, dose: 18.2 })]), null);
+
+  // A different shot after that brings the pointer back.
+  const again = suggestNext([...dialled, brew(12, 29, 8, { yield: 38.6 }), brew(13, 23, 6)]);
+  assert.equal(again.kind, 'repeat');
+  assert.deepEqual(again.recipe, { dose: 18, grind: '12', yield: 38 });
+});
+
+test('a yield counts as tried when it lands nearer the target than the starting point', () => {
+  const settled = [brew(13, 22, 5), brew(12, 27, 8), brew(11, 33, 6)];
+  assert.equal(suggestNext(settled).recipe.yield, 38);
+
+  // Aimed for 38 g, stopped at 37.2 g, rated lower: longer is tried, so go shorter.
+  const near = suggestNext([...settled, brew(12, 29, 7, { yield: 37.2 })]);
+  assert.match(near.headline, /Shorter shot: 36 g → 34 g/);
+
+  // 36.4 g is the same shot again, so longer is still untried.
+  const same = suggestNext([...settled, brew(12, 27, 7, { yield: 36.4 })]);
+  assert.match(same.headline, /Longer shot: 36 g → 38 g/);
+
+  // A 14 g dose moves in 1 g steps, so half a gram is already a different shot.
+  const small = (y, rating) => brew(12, 27, rating, { dose: 14, yield: y });
+  day = 0;
+  const single = suggestNext([brew(13, 22, 5, { dose: 14, yield: 28 }), small(28, 8), brew(11, 33, 6, { dose: 14, yield: 28 }), small(28.6, 7)]);
+  assert.match(single.headline, /Shorter shot: 28 g → 27 g/);
+});

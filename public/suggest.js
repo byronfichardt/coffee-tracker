@@ -7,7 +7,9 @@
 //   2. Grind, following the shot time, when only one setting has been tried and
 //      the shot ran clearly fast or slow.
 //   3. Yield, the same way, once the grind has a worse-rated setting on both sides.
-//   4. Otherwise repeat the best recipe.
+//   4. Otherwise go back to the best recipe, if the last shot was something else.
+// A suggestion is something new to try. Once the last shot is already the best
+// recipe and nothing is left to change, or a shot got a 10, there is none.
 // Taste tags on the best shot steer these steps: sour reads as under-extracted
 // (finer, or a longer shot), bitter or harsh as over-extracted (coarser, or a
 // shorter shot). Ratings across settings still come first; taste picks the
@@ -18,6 +20,9 @@
 /** Shots outside this many seconds are treated as running fast or slow. */
 const FAST = 22;
 const SLOW = 32;
+
+/** The top rating. A recipe that gets it has nothing left to tune. */
+const PERFECT = 10;
 
 /** Taste tags a brew can carry, in display order. */
 export const TASTES = ['sour', 'bitter', 'balanced', 'weak', 'harsh'];
@@ -77,11 +82,34 @@ function score(group) {
   return group.brews.length > 1 ? `averaged ${fmt(Math.round(group.rating * 10) / 10)}` : `rated ${fmt(group.rating)}`;
 }
 
+/** One key per grind setting, so "12", "12.0" and "12,0" are the same setting. */
+function grindKey(brew) {
+  const value = parseGrind(brew.grind);
+  return value === null ? String(brew.grind ?? '').trim().toLowerCase() : String(value);
+}
+
+/** One yield step for a dose, in grams: about a tenth of the dose. */
+const yieldStep = (dose) => Math.max(1, Math.round(dose * 0.1));
+
+/**
+ * Whether two brews are the same recipe: the same grind and dose, and yields
+ * less than `slack` yield steps apart, because a shot never stops on the exact
+ * gram. Half a step tells a repeat from a shorter or longer shot; anything
+ * short of a whole step is still close enough to count as being on the recipe.
+ */
+function sameRecipe(a, b, slack = 0.5) {
+  if (grindKey(a) !== grindKey(b)) return false;
+  if (!isNum(a.dose) || !isNum(b.dose)) return true;
+  if (Math.abs(a.dose - b.dose) > 0.5) return false;
+  if (!isNum(a.yield) || !isNum(b.yield)) return true;
+  return Math.abs(a.yield - b.yield) < yieldStep(b.dose) * slack;
+}
+
 function groupByGrind(brews) {
   const groups = new Map();
   for (const brew of brews) {
     const value = parseGrind(brew.grind);
-    const key = value === null ? String(brew.grind ?? '').trim().toLowerCase() : String(value);
+    const key = grindKey(brew);
     const group = groups.get(key) || { key, value, brews: [] };
     group.brews.push(brew);
     groups.set(key, group);
@@ -228,15 +256,17 @@ function yieldFromRatings(ctx) {
   if (!isNum(base.yield) || !isNum(base.dose) || base.dose <= 0 || base.yield <= 0) return null;
   const ratioOf = (b) => b.yield / b.dose;
   const ratio = ratioOf(base);
+  const stepG = yieldStep(base.dose);
+  // Half a step or more away counts as a shorter or longer shot; closer is the same shot again.
+  const apart = stepG / 2 / base.dose - 1e-9;
   const peers = top.brews.filter((b) => b !== base && isNum(b.yield) && isNum(b.dose) && b.dose > 0);
-  const shorter = peers.filter((b) => ratioOf(b) < ratio - 0.05);
-  const longer = peers.filter((b) => ratioOf(b) > ratio + 0.05);
+  const shorter = peers.filter((b) => ratioOf(b) <= ratio - apart);
+  const longer = peers.filter((b) => ratioOf(b) >= ratio + apart);
   if (shorter.length && longer.length) {
     ctx.yieldSettled = true;
     return null;
   }
 
-  const stepG = Math.max(1, Math.round(base.dose * 0.1));
   const nearest = (list) => list.reduce((a, b) => (Math.abs(ratioOf(b) - ratio) < Math.abs(ratioOf(a) - ratio) ? b : a));
   let more;
   let why;
@@ -271,8 +301,10 @@ function yieldFromRatings(ctx) {
   };
 }
 
+/** Nothing left to change: point back at the best recipe, unless the last shot already was it. */
 function repeat(ctx) {
   const { base } = ctx;
+  if (sameRecipe(ctx.newest, base, 1)) return null;
   const dialled = ctx.grindSettled && ctx.yieldSettled;
   let reason;
   if (dialled) {
@@ -282,10 +314,14 @@ function repeat(ctx) {
   } else {
     reason = 'Nothing you have tried around this recipe rated higher, so pull it again.';
   }
+  return goBack(base, reason);
+}
+
+function goBack(base, reason) {
   return {
     kind: 'repeat',
     changed: null,
-    headline: 'Repeat your best recipe',
+    headline: 'Go back to your best recipe',
     reason,
     recipe: { dose: base.dose, grind: base.grind, yield: base.yield ?? null },
     base,
@@ -293,15 +329,35 @@ function repeat(ctx) {
 }
 
 /**
+ * A 10 cannot be improved on, so it ends the search: no suggestion while it is
+ * the last shot, and a pointer back to it after a shot of anything else. It
+ * stops counting once the same recipe has been pulled again and rated lower.
+ * @returns undefined when no 10 stands, otherwise the suggestion or null
+ */
+function fromPerfect(rated) {
+  const newestOf = (list) => list.reduce((a, b) => (b.brewedAt > a.brewedAt ? b : a));
+  const tens = rated.filter((b) => b.rating >= PERFECT);
+  if (tens.length === 0) return undefined;
+  const ten = newestOf(tens);
+  const since = rated.filter((b) => b.brewedAt > ten.brewedAt);
+  if (since.some((b) => sameRecipe(b, ten))) return undefined;
+  if (sameRecipe(newestOf(rated), ten, 1)) return null;
+  return goBack(ten, `You rated this recipe ${PERFECT} and your last shot was a different one. There is nothing to improve on a ${PERFECT}, so go back to it.`);
+}
+
+/**
  * @param brews every brew of one coffee: { dose, grind, time, yield, rating, tastes, brewedAt }
  * @param grinder the grinder settings, see grinderOf(); defaults to higher is coarser, steps of 1
- * @returns null with fewer than two rated brews, otherwise
+ * @returns null with fewer than two rated brews or when there is nothing new to
+ *   try (a 10, or the last shot already is the dialled-in recipe), otherwise
  *   { kind, changed, headline, reason, recipe: { dose, grind, yield }, base }
  */
 export function suggestNext(brews, grinder) {
   const { step, higherIsCoarser } = grinderOf(grinder);
   const rated = (brews || []).filter((b) => isNum(b.rating));
   if (rated.length < 2) return null;
+  const perfect = fromPerfect(rated);
+  if (perfect !== undefined) return perfect;
 
   const groups = groupByGrind(rated);
   // The best grind is the one with the best average, so one lucky shot does not decide it.
@@ -312,6 +368,7 @@ export function suggestNext(brews, grinder) {
     top,
     base,
     numeric,
+    newest: rated.reduce((a, b) => (b.brewedAt > a.brewedAt ? b : a)),
     step,
     scale: { higherIsCoarser },
     taste: tasteAt(top, base),

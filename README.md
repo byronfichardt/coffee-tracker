@@ -14,8 +14,13 @@ dialling in espresso with them.
   corrected by hand.
 - **Get a suggestion for the next brew.** From the second brew on, each coffee
   shows a "Try next" recipe that changes one thing (grind first, then yield) in
-  the direction your ratings point, with the reason. It is worked out on the
-  phone from your own brews; see `public/suggest.js` for the rules. Settings
+  the direction your ratings point, with the reason. It is worked out from the
+  brews you have logged, however you started them, so a shot counts as tried
+  whether or not you tapped the button on the suggestion, and a yield a gram or
+  so off still counts. The suggestion goes away when there is nothing new to
+  try: after a 10, or once your last shot is already the dialled-in recipe. It
+  comes back if that recipe later rates lower or you brew something else. It is
+  worked out on the phone; see `public/suggest.js` for the rules. Settings
   has two facts about your grinder that the suggestion relies on: whether a
   higher number grinds coarser or finer, and how big one step on the dial is
   (it starts at "coarser" and steps of 1).
