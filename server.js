@@ -1,6 +1,7 @@
 // Coffee Tracker server: serves the PWA and proxies bag photos to OpenRouter.
 // No dependencies - Node 20+ only.
 import http from 'node:http';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -13,6 +14,9 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const RATE_LIMIT = { max: 30, windowMs: 10 * 60 * 1000 };
 const FAILED_AUTH_LIMIT = { max: 10, windowMs: 10 * 60 * 1000 };
+// Wrong passwords from all addresses together. Someone with many addresses can
+// stay under the per-address limit on each of them; this caps what they get in total.
+const FAILED_AUTH_GLOBAL_LIMIT = { max: 100, windowMs: 10 * 60 * 1000 };
 const IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const MIME = {
@@ -74,7 +78,44 @@ export function loadConfig(env = process.env) {
     model: get('OPENROUTER_MODEL', 'google/gemini-3.5-flash-lite'),
     baseUrl: get('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
     appPassword: get('APP_PASSWORD'),
+    trustedProxies: Math.max(0, Math.floor(Number(get('TRUSTED_PROXIES', '0'))) || 0),
   };
+}
+
+/**
+ * The address the rate limits count against. X-Forwarded-For is only believed
+ * as far as there are proxies of our own in front: each one appends the address
+ * it saw, so with N trusted proxies the client is the Nth entry from the right.
+ * Anything further left was sent by the client and can be made up. With no
+ * trusted proxy (the default) the header is ignored and the socket address is used.
+ */
+export function clientIp(req, trustedProxies = 0) {
+  if (trustedProxies > 0) {
+    const chain = String(req.headers['x-forwarded-for'] || '').split(',').map((part) => part.trim()).filter(Boolean);
+    const entry = chain[chain.length - trustedProxies];
+    if (entry) return entry;
+  }
+  return req.socket.remoteAddress;
+}
+
+/**
+ * What an address is counted under by the rate limits. An IPv4 address counts
+ * as itself. An IPv6 address counts as its /64, because one subscriber is
+ * normally handed a whole /64 and can pick any address in it.
+ */
+export function limitKey(address) {
+  const text = String(address || '').trim().toLowerCase().replace(/%.*$/, ''); // drop a zone id
+  const mapped = text.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/); // IPv4 seen through an IPv6 socket
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(text)) return text;
+  const groups = (part) => (part ? part.split(':') : []);
+  const width = (list) => list.reduce((n, group) => n + (group.includes('.') ? 2 : 1), 0); // a dotted tail is two groups
+  const [head, tail] = text.split('::');
+  const left = groups(head);
+  const right = groups(tail);
+  const zeros = tail === undefined ? [] : Array(Math.max(0, 8 - width(left) - width(right))).fill('0');
+  const network = [...left, ...zeros, ...right].slice(0, 4).map((group) => parseInt(group, 16).toString(16));
+  return `${network.join(':')}::/64`;
 }
 
 function send(res, status, body, headers = {}) {
@@ -193,16 +234,29 @@ export function createApp(config) {
   const hits = new Map();
   const failures = new Map();
 
+  let allFailures = []; // times of wrong passwords from any address
+
   function recentFailures(ip) {
     const now = Date.now();
     const recent = (failures.get(ip) || []).filter((t) => now - t < FAILED_AUTH_LIMIT.windowMs);
-    failures.set(ip, recent);
+    if (recent.length) failures.set(ip, recent);
+    else failures.delete(ip);
     return recent;
   }
 
+  function recentFailuresAnywhere() {
+    const now = Date.now();
+    allFailures = allFailures.filter((t) => now - t < FAILED_AUTH_GLOBAL_LIMIT.windowMs);
+    return allFailures;
+  }
+
   function recordFailure(ip) {
-    recentFailures(ip).push(Date.now());
-    if (failures.size > 5000) failures.clear();
+    const now = Date.now();
+    failures.set(ip, [...recentFailures(ip), now]);
+    recentFailuresAnywhere().push(now);
+    // Forget addresses whose failures have aged out. Counters are never dropped
+    // early, so sending from many addresses cannot wipe the ones that are full.
+    if (failures.size > 5000) for (const key of [...failures.keys()]) recentFailures(key);
   }
 
   function rateLimited(ip) {
@@ -214,7 +268,10 @@ export function createApp(config) {
     }
     recent.push(now);
     hits.set(ip, recent);
-    if (hits.size > 5000) hits.clear();
+    if (hits.size > 5000) {
+      // Forget addresses with nothing recent, without resetting the ones that are counting.
+      for (const [key, times] of hits) if (!times.some((t) => now - t < RATE_LIMIT.windowMs)) hits.delete(key);
+    }
     return false;
   }
 
@@ -222,9 +279,11 @@ export function createApp(config) {
     if (!config.apiKey) {
       return send(res, 503, { error: 'Photo reading is not set up on the server (no OpenRouter key).' });
     }
-    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+    const ip = limitKey(clientIp(req, config.trustedProxies));
     if (config.appPassword) {
-      if (recentFailures(ip).length >= FAILED_AUTH_LIMIT.max) {
+      const locked = recentFailures(ip).length >= FAILED_AUTH_LIMIT.max ||
+        recentFailuresAnywhere().length >= FAILED_AUTH_GLOBAL_LIMIT.max;
+      if (locked) {
         return send(res, 429, { error: 'Too many requests. Try again in a few minutes.' });
       }
       const given = String(req.headers['x-app-password'] || '');
@@ -304,6 +363,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(config.apiKey
       ? `Photo reading: on (${config.model})${config.appPassword ? ', password protected' : ''}`
       : 'Photo reading: off (set OPENROUTER_API_KEY to enable)');
+    console.log(config.trustedProxies
+      ? `Client addresses: read from X-Forwarded-For, ${config.trustedProxies} trusted ${config.trustedProxies === 1 ? 'proxy' : 'proxies'} in front`
+      : 'Client addresses: the socket address (set TRUSTED_PROXIES when behind a reverse proxy)');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.on(signal, () => {

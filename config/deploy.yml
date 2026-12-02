@@ -33,6 +33,9 @@ env:
     NODE_ENV: production
     PORT: "80"
     STORAGE_DIR: /storage
+    # Requests arrive through kamal-proxy. This tells the app to take the visitor's
+    # address from the header the proxy adds, so the rate limits count per visitor.
+    TRUSTED_PROXIES: "1"
   secret:
     - OPENROUTER_API_KEY
     - APP_PASSWORD

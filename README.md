@@ -11,7 +11,10 @@ dialling in espresso with them.
   yield, a 1 to 10 rating and an optional note. A new brew starts from the
   settings of your last one, and the best-rated recipe stays pinned at the top.
   The extraction time has a stopwatch, and the number can also be typed in or
-  corrected by hand.
+  corrected by hand. When the coffee has a roast date, each brew also shows how
+  many days off roast it was pulled ("Day 9"). A brew sheet with something in it
+  (a running stopwatch included) asks before it is closed by a tap outside it,
+  Escape or the back gesture, so a shot is not lost to a stray tap.
 - **Get a suggestion for the next brew.** From the second brew on, each coffee
   shows a "Try next" recipe that changes one thing (grind first, then yield) in
   the direction your ratings point, with the reason. It is worked out from the
@@ -29,6 +32,13 @@ dialling in espresso with them.
   bitter, harsh or weak brew shows a one-line hint, and the tags on your best
   shot steer the suggestion: sour points to a finer grind or a longer shot,
   bitter or harsh to a coarser grind or a shorter one.
+- **Mark a bag as finished** from its page when it is empty. It stays in the
+  list with its brews, below the coffees still in use, and can be reopened.
+- **Add a coffee you have had before** without photographing it again: on the
+  new-coffee screen choose "Bought it before?" and pick it, or use "Bought it
+  again?" on a finished coffee. The details and photos are copied to a new bag,
+  you set the new roast date, and the first brew of the new bag starts from the
+  best recipe of the last one. Each bag keeps its own brews and roast date.
 - **Your data stays on your phone.** Coffees, brews and photos live in the
   browser's storage (IndexedDB). There are no accounts and no database. Settings
   has an export/import backup.
@@ -65,6 +75,7 @@ exception).
 | `OPENROUTER_API_KEY` | none | Enables reading bag photos. Without it the app works, but you type the details in. |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Any OpenRouter model that accepts image input. |
 | `APP_PASSWORD` | none | If set, each device is asked for it once before the server will read photos. Recommended when the app is reachable from the internet, so nobody else can spend your OpenRouter credit. |
+| `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app: `1` behind kamal-proxy or another single HTTPS proxy, `0` when the app is reached directly. It decides where the app takes a visitor's address from. See [Rate limits and the visitor's address](#rate-limits-and-the-visitors-address). |
 | `PORT` | `80` | Port the server listens on inside the container. |
 | `STORAGE_DIR` | `/storage` | Where the optional `config.json` is looked up. |
 
@@ -83,19 +94,93 @@ Settings in the app shows whether photo reading is on and which model is used.
 If the model id is wrong, adding a coffee shows OpenRouter's error message and
 you can still fill the form in by hand.
 
+### Rate limits and the visitor's address
+
+The server reads at most 30 sets of photos per visitor in ten minutes, and locks
+a visitor out for ten minutes after 10 wrong passwords. For that it has to know
+which visitor is which.
+
+- **Before version 1.3.0** the app identified each visitor by an address that
+  the visitor's own device could make up. Someone guessing the app password
+  could send a different fake address with every guess, so the "10 wrong guesses
+  and you're locked out" rule never triggered for them.
+- **Now**, with `TRUSTED_PROXIES=1`, the app takes the visitor's address from
+  the proxy in front of it, which reports the real one and can't be faked by the
+  visitor. Ten wrong guesses from the same person locks that person out,
+  whatever they send. The Kamal deploy sets this in `config/deploy.yml`.
+- With `0`, the default, the app uses the address of the connection itself.
+  That is right when the app is reached directly. Behind a proxy every
+  connection comes from the proxy, so all visitors would be counted as one.
+
+Two more rules cover someone who has many addresses to guess from:
+
+- An IPv6 address is counted by its /64, the block one home or server normally
+  gets, so hopping between addresses inside it does not help.
+- Wrong passwords from all addresses together are capped at 100 in ten minutes.
+  Past that, every password is refused until the ten minutes are over, the right
+  one included. So a sustained attack can keep you from reading bag photos while
+  it lasts (the rest of the app is not affected), but it cannot guess faster
+  than that.
+
+**With a CDN in front as well** (Cloudflare or similar, proxying to
+kamal-proxy), two things have to change together, or every visitor is counted
+as the CDN: set `forward_headers: true` under `proxy` in `config/deploy.yml`, so
+kamal-proxy keeps the address the CDN reports, and set `TRUSTED_PROXIES` to `2`.
+This setup has not been tried with this app.
+
+## Deploying with Kamal
+
+The app is deployed with [Kamal](https://kamal-deploy.org); the setup is in
+`config/deploy.yml`. Kamal builds the image, pushes it to `ghcr.io`, and runs it
+on the server behind kamal-proxy, which terminates HTTPS for the host named
+under `proxy.host` (Let's Encrypt certificate) and checks `/up`.
+
+It needs three secrets, which Kamal reads from `.kamal/secrets`. That file is
+not committed; create it locally:
+
+| Secret | What it is |
+| --- | --- |
+| `KAMAL_REGISTRY_PASSWORD` | A GitHub token that may write packages, for pushing the image to `ghcr.io`. |
+| `OPENROUTER_API_KEY` | The OpenRouter key for reading bag photos. |
+| `APP_PASSWORD` | The password each device is asked for before the server reads photos. |
+
+```bash
+# .kamal/secrets - take the values from your shell, a password manager, or an untracked env file
+KAMAL_REGISTRY_PASSWORD=$KAMAL_REGISTRY_PASSWORD
+OPENROUTER_API_KEY=$OPENROUTER_API_KEY
+APP_PASSWORD=$APP_PASSWORD
+```
+
+Then, from the repository:
+
+```bash
+kamal setup     # first time on a server: installs Docker and the proxy, then deploys
+```
+
+```bash
+kamal deploy    # every later release
+```
+
+The plain settings (`PORT`, `STORAGE_DIR`, `TRUSTED_PROXIES=1` for kamal-proxy)
+are in `config/deploy.yml` under `env.clear`. No volume is mounted: the server
+keeps no data, everything is on the phones. To deploy somewhere else, change
+`servers`, `proxy.host`, `image` and the registry user in that file.
+
 ## Deploying with ONCE
 
-The image follows the ONCE conventions: it serves HTTP on port 80, answers the
-health check at `/up`, and keeps its only persistent file in `/storage`. Because
-ONCE passes a fixed set of environment variables, use `/storage/config.json` for
-the OpenRouter key.
+The image also follows the ONCE conventions: it serves HTTP on port 80, answers
+the health check at `/up`, and keeps its only persistent file in `/storage`.
+Because ONCE passes a fixed set of environment variables, use
+`/storage/config.json` for the OpenRouter key, the app password and
+`TRUSTED_PROXIES` (`1`, as ONCE also puts a proxy in front).
 
 ## How it is built
 
 - `server.js` is a dependency-free Node server. It serves `public/` and exposes
   `POST /api/extract`, which forwards one or two photos to OpenRouter and returns
   the extracted fields. The API key never reaches the browser. The endpoint is
-  rate limited per IP.
+  rate limited per IP, and wrong passwords lock an IP out for a while; see
+  `TRUSTED_PROXIES` above for where that IP comes from.
 - `public/` is the app: plain HTML, CSS and ES modules, no build step. Photos
   are downscaled on the phone before they are stored or sent.
 - `public/sw.js` caches the app shell so it opens offline. Adding a coffee from
@@ -108,11 +193,35 @@ OPENROUTER_API_KEY=sk-or-... npm run dev   # http://localhost:8080
 npm test
 ```
 
-Needs Node 20 or newer. There is nothing to install.
+Needs Node 20 or newer. There is nothing to install for running the app or
+`npm test`, which covers the server and the suggestion and date rules.
+
+The browser tests in `e2e/` drive the app itself in headless Chromium at phone
+width: the brew sheet (closing with unsaved work, failed saves, double taps),
+days off roast, the backup date in Settings, finished bags and adding a coffee
+bought before. They are the only thing with a dependency, Playwright:
+
+```bash
+npm install
+```
+
+```bash
+npx playwright install chromium   # once
+```
+
+```bash
+npm run test:e2e
+```
+
+Run them after changing anything in `public/`.
 
 ## Backups
 
 Browsers can clear a site's storage, most often on iPhones when a site that has
 not been added to the home screen goes unused for a few weeks. Install the app
-to the home screen and use **Settings → Export backup** occasionally. Importing
-a backup merges it into whatever is already on the device.
+to the home screen and use **Settings → Export backup** occasionally. Settings
+shows when a backup was last exported from the device and nudges you when that
+is more than four weeks ago (or never). If the browser has not marked the
+storage as persistent, Settings also has a button to ask it to; browsers mostly
+agree once the app is installed. Importing a backup merges it into whatever is
+already on the device.
