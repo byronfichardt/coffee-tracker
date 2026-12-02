@@ -46,7 +46,7 @@ dialling in espresso with them.
 ## Run it
 
 ```bash
-cp .env.example .env      # add your OpenRouter key
+cp .env.example .env      # add your OpenRouter key and an app password
 docker compose up -d --build
 ```
 
@@ -58,6 +58,7 @@ Or without compose:
 docker build -t coffee-tracker .
 docker run -d --name coffee-tracker -p 8080:80 \
   -e OPENROUTER_API_KEY=sk-or-... \
+  -e APP_PASSWORD=something-long \
   -v coffee-tracker-storage:/storage \
   coffee-tracker
 ```
@@ -74,7 +75,9 @@ exception).
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | none | Enables reading bag photos. Without it the app works, but you type the details in. |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Any OpenRouter model that accepts image input. |
-| `APP_PASSWORD` | none | If set, each device is asked for it once before the server will read photos. Recommended when the app is reachable from the internet, so nobody else can spend your OpenRouter credit. |
+| `APP_PASSWORD` | none | Each device is asked for it once before the server will read photos, so nobody else can spend your OpenRouter credit. Photo reading stays off until it is set. Make it long and do not reuse one from elsewhere. |
+| `ALLOW_NO_PASSWORD` | off | Set to `1` to read photos with no password. Only for a server nobody else can reach, such as your own machine; `npm run dev` sets it. |
+| `DAILY_READ_LIMIT` | `100` | The most photo readings in any 24 hours, by everyone together. It bounds what a leaked password can cost. `0` means no limit. |
 | `TRUSTED_PROXIES` | `0` | How many reverse proxies of your own are in front of the app: `1` behind kamal-proxy or another single HTTPS proxy, `0` when the app is reached directly. It decides where the app takes a visitor's address from. See [Rate limits and the visitor's address](#rate-limits-and-the-visitors-address). |
 | `PORT` | `80` | Port the server listens on inside the container. |
 | `STORAGE_DIR` | `/storage` | Where the optional `config.json` is looked up. |
@@ -91,6 +94,8 @@ win when both are present.
 ```
 
 Settings in the app shows whether photo reading is on and which model is used.
+Every response carries a `Strict-Transport-Security` header, so a browser that
+has reached the app over HTTPS once will not go back to plain HTTP for a year.
 If the model id is wrong, adding a coffee shows OpenRouter's error message and
 you can still fill the form in by hand.
 
@@ -121,6 +126,19 @@ Two more rules cover someone who has many addresses to guess from:
   one included. So a sustained attack can keep you from reading bag photos while
   it lasts (the rest of the app is not affected), but it cannot guess faster
   than that.
+
+Three more things protect the OpenRouter credit:
+
+- **No password, no reading.** With a key but no `APP_PASSWORD` the server does
+  not read photos at all, and says so in its log and in Settings.
+- **A daily cap.** At most `DAILY_READ_LIMIT` readings (100 unless you change
+  it) are sent to OpenRouter in any 24 hours, whoever asks. After that the app
+  says so and you fill the details in by hand.
+- **A limit on the key itself.** Give the OpenRouter key its own credit limit in
+  your OpenRouter account. That holds even if everything here fails.
+
+The counters live in the server's memory, so a restart or a deploy sets them
+back to zero.
 
 **With a CDN in front as well** (Cloudflare or similar, proxying to
 kamal-proxy), two things have to change together, or every visitor is counted

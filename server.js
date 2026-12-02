@@ -17,6 +17,10 @@ const FAILED_AUTH_LIMIT = { max: 10, windowMs: 10 * 60 * 1000 };
 // Wrong passwords from all addresses together. Someone with many addresses can
 // stay under the per-address limit on each of them; this caps what they get in total.
 const FAILED_AUTH_GLOBAL_LIMIT = { max: 100, windowMs: 10 * 60 * 1000 };
+// Photo readings sent to OpenRouter in any 24 hours, by everyone together, unless
+// DAILY_READ_LIMIT says otherwise. It bounds the cost if the password gets out.
+const DEFAULT_DAILY_READ_LIMIT = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const MIME = {
@@ -79,7 +83,26 @@ export function loadConfig(env = process.env) {
     baseUrl: get('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
     appPassword: get('APP_PASSWORD'),
     trustedProxies: Math.max(0, Math.floor(Number(get('TRUSTED_PROXIES', '0'))) || 0),
+    allowNoPassword: /^(1|true|yes|on)$/i.test(get('ALLOW_NO_PASSWORD')),
+    dailyReadLimit: wholeNumber(get('DAILY_READ_LIMIT'), DEFAULT_DAILY_READ_LIMIT),
   };
+}
+
+/** A whole number of zero or more from a setting, or the fallback when it is empty or not a number. */
+function wholeNumber(text, fallback) {
+  const value = Number(text);
+  return text !== '' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
+/**
+ * Whether photos may be read. A key alone is not enough: without a password
+ * anyone who finds the URL could spend the OpenRouter credit, so that has to be
+ * asked for with ALLOW_NO_PASSWORD.
+ */
+function readingState(config) {
+  if (!config.apiKey) return 'no-key';
+  if (!config.appPassword && !config.allowNoPassword) return 'no-password';
+  return 'on';
 }
 
 /**
@@ -126,6 +149,8 @@ function send(res, status, body, headers = {}) {
     'Content-Length': Buffer.byteLength(payload),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
+    // Browsers only act on this over HTTPS: once seen, they refuse plain HTTP for a year.
+    'Strict-Transport-Security': 'max-age=31536000',
     ...headers,
   });
   res.end(res.req.method === 'HEAD' ? undefined : payload);
@@ -235,6 +260,19 @@ export function createApp(config) {
   const failures = new Map();
 
   let allFailures = []; // times of wrong passwords from any address
+  let reads = []; // times of photo readings sent to OpenRouter
+  const reading = readingState(config);
+  const dailyReadLimit = config.dailyReadLimit ?? DEFAULT_DAILY_READ_LIMIT;
+
+  /** Counts one photo reading against the daily limit; false when the limit is used up. A limit of 0 means none. */
+  function allowRead() {
+    if (!dailyReadLimit) return true;
+    const now = Date.now();
+    reads = reads.filter((t) => now - t < DAY_MS);
+    if (reads.length >= dailyReadLimit) return false;
+    reads.push(now);
+    return true;
+  }
 
   function recentFailures(ip) {
     const now = Date.now();
@@ -276,8 +314,11 @@ export function createApp(config) {
   }
 
   async function handleExtract(req, res) {
-    if (!config.apiKey) {
+    if (reading === 'no-key') {
       return send(res, 503, { error: 'Photo reading is not set up on the server (no OpenRouter key).' });
+    }
+    if (reading === 'no-password') {
+      return send(res, 503, { error: 'Photo reading is switched off because the server has no app password.' });
     }
     const ip = limitKey(clientIp(req, config.trustedProxies));
     if (config.appPassword) {
@@ -305,6 +346,9 @@ export function createApp(config) {
     const valid = Array.isArray(images) && images.length >= 1 && images.length <= 2 &&
       images.every((img) => typeof img === 'string' && IMAGE_RE.test(img));
     if (!valid) return send(res, 400, { error: 'Send one or two photos.' });
+    if (!allowRead()) {
+      return send(res, 429, { error: 'The daily limit for reading photos has been reached. Try again tomorrow, or fill the details in by hand.' });
+    }
 
     try {
       send(res, 200, { coffee: await askOpenRouter(config, images) });
@@ -337,21 +381,39 @@ export function createApp(config) {
     }
   }
 
-  return http.createServer((req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+  function handle(req, res) {
+    let pathname;
+    try {
+      ({ pathname } = new URL(req.url, 'http://localhost'));
+    } catch {
+      return send(res, 400, 'Bad request'); // a request target that is not a URL, such as "//"
+    }
     const route = `${req.method} ${pathname}`;
     if (route === 'GET /up' || route === 'HEAD /up') return send(res, 200, 'OK');
     if (route === 'GET /api/config') {
       return send(res, 200, {
-        ai: Boolean(config.apiKey),
-        model: config.apiKey ? config.model : '',
-        passwordRequired: Boolean(config.apiKey && config.appPassword),
+        ai: reading === 'on',
+        model: reading === 'on' ? config.model : '',
+        passwordRequired: Boolean(reading === 'on' && config.appPassword),
+        needsPassword: reading === 'no-password',
       }, { 'Cache-Control': 'no-store' });
     }
     if (route === 'POST /api/extract') return handleExtract(req, res);
     if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
     if (req.method === 'GET' || req.method === 'HEAD') return handleStatic(req, res, pathname);
-    send(res, 405, 'Method not allowed');
+    return send(res, 405, 'Method not allowed');
+  }
+
+  return http.createServer((req, res) => {
+    // No request may take the process down, whatever it holds: a restart is an
+    // outage and also empties the counters above.
+    Promise.resolve().then(() => handle(req, res)).catch((err) => {
+      console.error(err);
+      try {
+        if (res.headersSent) res.destroy();
+        else send(res, 500, 'Something went wrong');
+      } catch { /* the connection is already gone */ }
+    });
   });
 }
 
@@ -360,9 +422,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const server = createApp(config);
   server.listen(config.port, () => {
     console.log(`Coffee Tracker listening on port ${config.port}`);
-    console.log(config.apiKey
-      ? `Photo reading: on (${config.model})${config.appPassword ? ', password protected' : ''}`
-      : 'Photo reading: off (set OPENROUTER_API_KEY to enable)');
+    console.log({
+      on: `Photo reading: on (${config.model}), ${config.appPassword ? 'password protected' : 'NO PASSWORD, open to anyone who can reach this server'}` +
+        `, ${config.dailyReadLimit ? `at most ${config.dailyReadLimit} readings a day` : 'no daily limit'}`,
+      'no-key': 'Photo reading: off (set OPENROUTER_API_KEY to enable)',
+      'no-password': 'Photo reading: OFF. There is an OpenRouter key but no APP_PASSWORD, so anyone could spend its credit. ' +
+        'Set APP_PASSWORD, or ALLOW_NO_PASSWORD=1 if this server is not reachable by others.',
+    }[readingState(config)]);
     console.log(config.trustedProxies
       ? `Client addresses: read from X-Forwarded-For, ${config.trustedProxies} trusted ${config.trustedProxies === 1 ? 'proxy' : 'proxies'} in front`
       : 'Client addresses: the socket address (set TRUSTED_PROXIES when behind a reverse proxy)');

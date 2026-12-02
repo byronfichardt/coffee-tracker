@@ -11,6 +11,8 @@ services:
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       APP_PASSWORD: ${APP_PASSWORD:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      ALLOW_NO_PASSWORD: ${ALLOW_NO_PASSWORD:-}
+      DAILY_READ_LIMIT: ${DAILY_READ_LIMIT:-}
     volumes:
       - storage:/storage
 
