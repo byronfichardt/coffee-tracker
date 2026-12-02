@@ -19,7 +19,7 @@ const libraryInput = document.getElementById('library-input');
 const importInput = document.getElementById('import-input');
 
 const state = {
-  config: { ai: false, model: '', passwordRequired: false },
+  config: { ai: false, model: '', passwordRequired: false, needsPassword: false },
   // The coffee being added: { front, back, phase, fields, error, aiFilled, previousId }.
   // previousId is set when it was started from an earlier bag of the same coffee.
   draft: null,
@@ -1081,7 +1081,10 @@ async function settingsView() {
       h('h3', null, 'Reading bag photos'),
       state.config.ai
         ? h('p', { class: 'muted' }, 'On. Photos are sent to OpenRouter (', h('code', null, state.config.model), ') when you add a coffee.')
-        : h('p', { class: 'muted' }, 'Off. Set ', h('code', null, 'OPENROUTER_API_KEY'), ' on the server to have coffees filled in from photos. Until then you can type the details in.'),
+        : state.config.needsPassword
+          ? h('p', { class: 'muted' }, 'Off. The server has an OpenRouter key but no ', h('code', null, 'APP_PASSWORD'),
+              ', so it will not read photos: without a password anyone who finds this address could spend the credit. Set one on the server. Until then you can type the details in.')
+          : h('p', { class: 'muted' }, 'Off. Set ', h('code', null, 'OPENROUTER_API_KEY'), ' on the server to have coffees filled in from photos. Until then you can type the details in.'),
       state.config.passwordRequired && field('Password for this server', password),
     ),
 

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createApp, clientIp, limitKey, loadConfig, parseModelJson, normaliseCoffee } from '../server.js';
 
 const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
@@ -25,7 +26,8 @@ async function fakeOpenRouter(reply, status = 200) {
 }
 
 async function start(config) {
-  const server = createApp({ apiKey: '', model: 'test/model', baseUrl: '', appPassword: '', ...config });
+  // Most tests are about something other than the password, so reading without one is allowed here.
+  const server = createApp({ apiKey: '', model: 'test/model', baseUrl: '', appPassword: '', allowNoPassword: true, ...config });
   return { url: await listen(server), close: () => server.close() };
 }
 
@@ -63,9 +65,9 @@ test('config reports whether photo reading is available, never the key', async (
   t.after(off.close);
   t.after(on.close);
 
-  assert.deepEqual(await (await fetch(`${off.url}/api/config`)).json(), { ai: false, model: '', passwordRequired: false });
+  assert.deepEqual(await (await fetch(`${off.url}/api/config`)).json(), { ai: false, model: '', passwordRequired: false, needsPassword: false });
   const body = await (await fetch(`${on.url}/api/config`)).text();
-  assert.deepEqual(JSON.parse(body), { ai: true, model: 'test/model', passwordRequired: true });
+  assert.deepEqual(JSON.parse(body), { ai: true, model: 'test/model', passwordRequired: true, needsPassword: false });
   assert.doesNotMatch(body, /sk-secret|pw/);
 });
 
@@ -220,4 +222,83 @@ test('wrong passwords from many addresses add up to a lockout for everyone', asy
   for (let i = 0; i < 100; i++) assert.equal((await guess(`198.51.${Math.floor(i / 250)}.${i % 250}`)).status, 401);
   assert.equal((await guess('192.0.2.1')).status, 429);
   assert.equal((await guess('192.0.2.2', 'beans')).status, 429); // the right password too, until the window passes
+});
+
+/** Sends one request exactly as written, which fetch() will not do for a malformed target. */
+function rawStatus(url, target) {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve) => {
+    const socket = net.connect(Number(port), hostname, () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    });
+    let reply = '';
+    socket.on('data', (chunk) => { reply += chunk; });
+    socket.on('close', () => resolve(Number(reply.split(' ')[1]) || 0));
+    socket.on('error', () => resolve(0));
+  });
+}
+
+test('a request target that is not a URL gets a 400 and the server carries on', async (t) => {
+  const app = await start();
+  t.after(app.close);
+  for (const target of ['//', '///', '//:', '//@', 'http://', 'http://[', '/\\\\']) {
+    assert.equal(await rawStatus(app.url, target), 400, target);
+  }
+  assert.equal((await fetch(`${app.url}/up`)).status, 200);
+});
+
+test('photo reading stays off when there is a key but no password, unless that is asked for', async (t) => {
+  const openRouter = await fakeOpenRouter({ choices: [{ message: { content: '{"name":"Halo"}' } }] });
+  t.after(openRouter.close);
+
+  const closed = await start({ apiKey: 'k', baseUrl: openRouter.url, allowNoPassword: false });
+  t.after(closed.close);
+  const config = await (await fetch(`${closed.url}/api/config`)).json();
+  assert.deepEqual(config, { ai: false, model: '', passwordRequired: false, needsPassword: true });
+  const refused = await post(closed.url, { images: [PHOTO] });
+  assert.equal(refused.status, 503);
+  assert.match((await refused.json()).error, /no app password/);
+  assert.equal(openRouter.seen.length, 0);
+
+  const withPassword = await start({ apiKey: 'k', baseUrl: openRouter.url, allowNoPassword: false, appPassword: 'beans' });
+  t.after(withPassword.close);
+  assert.equal((await post(withPassword.url, { images: [PHOTO] }, { 'X-App-Password': 'beans' })).status, 200);
+
+  const open = await start({ apiKey: 'k', baseUrl: openRouter.url, allowNoPassword: true });
+  t.after(open.close);
+  assert.equal((await (await fetch(`${open.url}/api/config`)).json()).needsPassword, false);
+  assert.equal((await post(open.url, { images: [PHOTO] })).status, 200);
+
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent' }).allowNoPassword, false);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', ALLOW_NO_PASSWORD: '1' }).allowNoPassword, true);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', ALLOW_NO_PASSWORD: 'no' }).allowNoPassword, false);
+});
+
+test('photo readings are capped per day for everyone together', async (t) => {
+  const openRouter = await fakeOpenRouter({ choices: [{ message: { content: '{"name":"Halo"}' } }] });
+  t.after(openRouter.close);
+  const app = await start({ apiKey: 'k', baseUrl: openRouter.url, appPassword: 'beans', trustedProxies: 1, dailyReadLimit: 3 });
+  t.after(app.close);
+  const read = (address, body = { images: [PHOTO] }) =>
+    post(app.url, body, { 'X-App-Password': 'beans', 'X-Forwarded-For': address });
+
+  assert.equal((await read('203.0.113.1', { images: [] })).status, 400); // a refused request is not a reading
+  for (let i = 1; i <= 3; i++) assert.equal((await read(`203.0.113.${i}`)).status, 200);
+  const over = await read('203.0.113.9'); // a new address does not get around it
+  assert.equal(over.status, 429);
+  assert.match((await over.json()).error, /daily limit/);
+  assert.equal(openRouter.seen.length, 3);
+
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent' }).dailyReadLimit, 100);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', DAILY_READ_LIMIT: '25' }).dailyReadLimit, 25);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', DAILY_READ_LIMIT: '0' }).dailyReadLimit, 0);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', DAILY_READ_LIMIT: 'plenty' }).dailyReadLimit, 100);
+});
+
+test('responses tell browsers to stay on HTTPS', async (t) => {
+  const app = await start();
+  t.after(app.close);
+  for (const path of ['/', '/api/config', '/nope.js']) {
+    assert.equal((await fetch(`${app.url}${path}`)).headers.get('strict-transport-security'), 'max-age=31536000', path);
+  }
 });

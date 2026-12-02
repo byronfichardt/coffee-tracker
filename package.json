@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "PORT=8080 STORAGE_DIR=./storage node --watch server.js",
+    "dev": "PORT=8080 STORAGE_DIR=./storage ALLOW_NO_PASSWORD=1 node --watch server.js",
     "test": "node --test",
     "test:e2e": "node --test e2e/app.spec.js"
   },

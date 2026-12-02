@@ -339,7 +339,7 @@ test('reading a bag again from copied photos does not bring the old roast date b
     });
   });
   await new Promise((resolve) => model.listen(0, '127.0.0.1', resolve));
-  const reading = createApp({ apiKey: 'k', model: 'test/model', baseUrl: `http://127.0.0.1:${model.address().port}`, appPassword: '', trustedProxies: 0 });
+  const reading = createApp({ apiKey: 'k', model: 'test/model', baseUrl: `http://127.0.0.1:${model.address().port}`, appPassword: '', allowNoPassword: true, trustedProxies: 0 });
   await new Promise((resolve) => reading.listen(0, '127.0.0.1', resolve));
   t.after(() => { model.close(); reading.close(); });
   const origin = `http://127.0.0.1:${reading.address().port}`;
