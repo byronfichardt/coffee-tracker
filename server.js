@@ -74,7 +74,24 @@ export function loadConfig(env = process.env) {
     model: get('OPENROUTER_MODEL', 'google/gemini-3.5-flash-lite'),
     baseUrl: get('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
     appPassword: get('APP_PASSWORD'),
+    trustedProxies: Math.max(0, Math.floor(Number(get('TRUSTED_PROXIES', '0'))) || 0),
   };
+}
+
+/**
+ * The address the rate limits count against. X-Forwarded-For is only believed
+ * as far as there are proxies of our own in front: each one appends the address
+ * it saw, so with N trusted proxies the client is the Nth entry from the right.
+ * Anything further left was sent by the client and can be made up. With no
+ * trusted proxy (the default) the header is ignored and the socket address is used.
+ */
+export function clientIp(req, trustedProxies = 0) {
+  if (trustedProxies > 0) {
+    const chain = String(req.headers['x-forwarded-for'] || '').split(',').map((part) => part.trim()).filter(Boolean);
+    const entry = chain[chain.length - trustedProxies];
+    if (entry) return entry;
+  }
+  return req.socket.remoteAddress;
 }
 
 function send(res, status, body, headers = {}) {
@@ -222,7 +239,7 @@ export function createApp(config) {
     if (!config.apiKey) {
       return send(res, 503, { error: 'Photo reading is not set up on the server (no OpenRouter key).' });
     }
-    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+    const ip = clientIp(req, config.trustedProxies);
     if (config.appPassword) {
       if (recentFailures(ip).length >= FAILED_AUTH_LIMIT.max) {
         return send(res, 429, { error: 'Too many requests. Try again in a few minutes.' });
@@ -304,6 +321,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(config.apiKey
       ? `Photo reading: on (${config.model})${config.appPassword ? ', password protected' : ''}`
       : 'Photo reading: off (set OPENROUTER_API_KEY to enable)');
+    console.log(config.trustedProxies
+      ? `Client addresses: read from X-Forwarded-For, ${config.trustedProxies} trusted ${config.trustedProxies === 1 ? 'proxy' : 'proxies'} in front`
+      : 'Client addresses: the socket address (set TRUSTED_PROXIES when behind a reverse proxy)');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.on(signal, () => {

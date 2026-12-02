@@ -33,6 +33,8 @@ env:
     NODE_ENV: production
     PORT: "80"
     STORAGE_DIR: /storage
+    # kamal-proxy is the one proxy in front; its X-Forwarded-For entry is the client.
+    TRUSTED_PROXIES: "1"
   secret:
     - OPENROUTER_API_KEY
     - APP_PASSWORD

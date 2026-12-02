@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApp, parseModelJson, normaliseCoffee } from '../server.js';
+import { createApp, clientIp, loadConfig, parseModelJson, normaliseCoffee } from '../server.js';
 
 const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
@@ -136,4 +136,52 @@ test('repeated wrong passwords get blocked, even for the right password', async 
   }
   assert.equal((await post(locked.url, { images: [PHOTO] }, { 'X-App-Password': 'guess11' })).status, 429);
   assert.equal((await post(locked.url, { images: [PHOTO] }, { 'X-App-Password': 'beans' })).status, 429);
+});
+
+test('a made-up X-Forwarded-For does not get a fresh failed-password counter', async (t) => {
+  // No trusted proxy: the header is ignored altogether.
+  const direct = await start({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1', appPassword: 'beans' });
+  t.after(direct.close);
+  for (let i = 0; i < 10; i++) {
+    const res = await post(direct.url, { images: [PHOTO] }, { 'X-App-Password': 'guess', 'X-Forwarded-For': `10.0.0.${i}` });
+    assert.equal(res.status, 401);
+  }
+  const spoofed = await post(direct.url, { images: [PHOTO] }, { 'X-App-Password': 'beans', 'X-Forwarded-For': '10.9.9.9' });
+  assert.equal(spoofed.status, 429);
+
+  // One trusted proxy: only the entry it appended counts, whatever the client put in front of it.
+  const proxied = await start({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1', appPassword: 'beans', trustedProxies: 1 });
+  t.after(proxied.close);
+  for (let i = 0; i < 10; i++) {
+    const res = await post(proxied.url, { images: [PHOTO] }, { 'X-App-Password': 'guess', 'X-Forwarded-For': `10.0.0.${i}, 203.0.113.7` });
+    assert.equal(res.status, 401);
+  }
+  const sameClient = await post(proxied.url, { images: [PHOTO] }, { 'X-App-Password': 'guess', 'X-Forwarded-For': '10.9.9.9, 203.0.113.7' });
+  assert.equal(sameClient.status, 429);
+  // A different real client behind the same proxy is not locked out with them.
+  const otherClient = await post(proxied.url, { images: [PHOTO] }, { 'X-App-Password': 'guess', 'X-Forwarded-For': '203.0.113.8' });
+  assert.equal(otherClient.status, 401);
+});
+
+test('a made-up X-Forwarded-For does not get a fresh request counter', async (t) => {
+  const app = await start({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1' });
+  t.after(app.close);
+  for (let i = 0; i < 30; i++) {
+    const res = await post(app.url, { images: [] }, { 'X-Forwarded-For': `10.0.0.${i}` });
+    assert.equal(res.status, 400);
+  }
+  assert.equal((await post(app.url, { images: [] }, { 'X-Forwarded-For': '10.9.9.9' })).status, 429);
+});
+
+test('the client address comes from the trusted end of X-Forwarded-For', () => {
+  const req = (header) => ({ headers: header ? { 'x-forwarded-for': header } : {}, socket: { remoteAddress: '172.18.0.2' } });
+  assert.equal(clientIp(req('1.1.1.1, 2.2.2.2')), '172.18.0.2');
+  assert.equal(clientIp(req('1.1.1.1, 2.2.2.2'), 1), '2.2.2.2');
+  assert.equal(clientIp(req('1.1.1.1, 2.2.2.2, 3.3.3.3'), 2), '2.2.2.2');
+  assert.equal(clientIp(req('3.3.3.3'), 2), '172.18.0.2'); // shorter than the proxy chain: not trusted
+  assert.equal(clientIp(req(''), 1), '172.18.0.2');
+
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent' }).trustedProxies, 0);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', TRUSTED_PROXIES: '1' }).trustedProxies, 1);
+  assert.equal(loadConfig({ STORAGE_DIR: '/nonexistent', TRUSTED_PROXIES: 'lots' }).trustedProxies, 0);
 });
